@@ -20,6 +20,7 @@
 #include <mir/graphics/display_configuration.h>
 
 #include <compare>
+#include <concepts>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -27,7 +28,7 @@
 
 struct wl_client;
 struct wl_resource;
-namespace mir::wayland { class Client; class Resource; }
+namespace mir::wayland { class Client; }
 
 namespace mir
 {
@@ -45,7 +46,9 @@ struct WlObjectId
     constexpr auto as_uint32_t() const noexcept -> uint32_t { return value; }
 
     WlObjectId() noexcept : value{} {}
-    explicit WlObjectId(wayland::Resource const& obj) noexcept;
+    template<typename Object>
+        requires requires(Object& obj) { { obj.object_id() } -> std::convertible_to<uint32_t>; }
+    explicit WlObjectId(Object& obj) noexcept : value{obj.object_id()} {}
     WlObjectId(WlObjectId const& that) noexcept = default;
     WlObjectId& operator=(WlObjectId const& that) noexcept = default;
 
