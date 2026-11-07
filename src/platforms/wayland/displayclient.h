@@ -136,6 +136,8 @@ protected:
     class Output;
     void on_display_config_changed();
     void delete_outputs_to_be_deleted();
+    /// Apply the output scales chosen by the display configuration policy
+    void apply_output_config(DisplayConfiguration const& conf);
 
     wl_compositor* compositor = nullptr;
     xdg_wm_base* shell = nullptr;
@@ -168,7 +170,8 @@ protected:
     bool fake_pointer_frame = false;
     geometry::DisplacementF pointer_displacement; // Position of current output
     geometry::Displacement touch_displacement;   // Position of current output
-    int32_t pointer_scale{1};
+    float pointer_scale{1};  // Host surface coordinates to Mir logical coordinates
+    float touch_scale{1};
 
     std::unique_ptr<wl_registry, decltype(&wl_registry_destroy)> registry;
 

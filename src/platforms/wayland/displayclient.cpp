@@ -304,11 +304,21 @@ void mgw::DisplayClient::Output::surface_configure(uint32_t serial)
 
     if (pending_toplevel_size)
     {
-        bool const size_is_changed = !dcout.custom_logical_size ||
-            dcout.custom_logical_size.value() != pending_toplevel_size.value();
-        dcout.custom_logical_size = pending_toplevel_size.value();
+        // Make the current mode the toplevel's pixel size, so extents() follows
+        // whatever scale the display configuration policy applies.
+        auto const pixels = pending_toplevel_size.value();
+        bool const size_is_changed = output_size != pixels;
+        if (dcout.current_mode_index < dcout.modes.size())
+        {
+            dcout.modes[dcout.current_mode_index].size = pixels;
+        }
+        else
+        {
+            dcout.modes.push_back(DisplayConfigurationMode{pixels, 60.0});
+            dcout.current_mode_index = dcout.modes.size() - 1;
+        }
         pending_toplevel_size.reset();
-        output_size = dcout.extents().size;
+        output_size = pixels;
         if (!has_initialized || size_is_changed)
         {
             has_initialized = true;
@@ -503,6 +513,25 @@ void mgw::DisplayClient::on_display_config_changed()
     }
 }
 
+void mgw::DisplayClient::apply_output_config(DisplayConfiguration const& conf)
+{
+    std::lock_guard lock{outputs_mutex};
+    conf.for_each_output([this](DisplayConfigurationOutput const& conf_output)
+        {
+            if (conf_output.scale <= 0.0f)
+                return;
+
+            for (auto const& out : bound_outputs)
+            {
+                if (out.second->dcout.id == conf_output.id)
+                {
+                    out.second->dcout.power_mode = conf_output.power_mode;
+                    out.second->dcout.scale = conf_output.scale;
+                }
+            }
+        });
+}
+
 void mgw::DisplayClient::delete_outputs_to_be_deleted()
 {
     std::lock_guard lock{outputs_mutex};
@@ -656,7 +685,7 @@ void mgw::DisplayClient::pointer_enter(
         {
             // Pointer events are displaced and scaled according to the surface
             pointer_displacement = geom::DisplacementF{out.second->dcout.top_left - geometry::Point{}};
-            pointer_scale = out.second->host_scale;
+            pointer_scale = out.second->host_scale / out.second->dcout.scale;
             break;
         }
     }
@@ -725,6 +754,7 @@ void mgw::DisplayClient::touch_down(
         if (surface == out.second->surface)
         {
             touch_displacement = out.second->dcout.top_left - geometry::Point{};
+            touch_scale = out.second->host_scale / out.second->dcout.scale;
             break;
         }
     }
