@@ -31,7 +31,7 @@
 #include <EGL/egl.h>
 
 #include <functional>
-#include <unordered_map>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <mir/geometry/displacement.h>
@@ -175,7 +175,8 @@ protected:
     std::mutex mutable outputs_mutex;
     // Outputs that will be dropped during the next Display::configure(). It is unsafe to actually drop them until then.
     std::vector<std::unique_ptr<Output>> outputs_to_be_deleted;
-    std::unordered_map<uint32_t, std::unique_ptr<Output>> bound_outputs;
+    // Ordered by registry name, so a new output never takes an existing output's id
+    std::map<uint32_t, std::unique_ptr<Output>> bound_outputs;
     std::mutex mutable config_change_handlers_mutex;
     std::vector<DisplayConfigurationChangeHandler> config_change_handlers;
 };
