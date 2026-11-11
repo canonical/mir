@@ -49,13 +49,20 @@ public:
     auto plane_capabilities() const -> std::shared_ptr<CrtcPlaneCapabilities const> override;
 
     void reset() override;
-    void configure(geometry::Displacement fb_offset, size_t kms_mode_index) override;
+    void configure(
+        geometry::Displacement fb_offset,
+        size_t kms_mode_index,
+        kms::DRMModeCrtcUPtr crtc,
+        kms::DRMModePlaneUPtr plane) override;
     geometry::Size size() const override;
     unsigned max_refresh_rate() const override;
 
     bool set_crtc(FBHandle const& fb) override;
     bool has_crtc_mismatch() override;
     void clear_crtc() override;
+    uint32_t current_crtc_id() const override;
+    uint32_t current_plane_id() const override;
+    size_t current_mode_index() const override;
     bool page_flip(PresentationState const& state) override;
     bool test_presentation(PresentationState const& state) override;
 
@@ -91,12 +98,12 @@ private:
         std::vector<ClientPlaneAssignment> current_overlays;
     };
 
-    bool ensure_crtc(Configuration& to_update);
+    void update_plane_capabilities(Configuration& conf);
     void add_primary_properties(AtomicUpdate& update, Configuration const& conf, FBHandle const& fb) const;
     auto try_add_plane_presentation_properties(
         AtomicUpdate& update, Configuration const& conf, PresentationState const& state) const -> bool;
     auto commit_disabling_overlays(AtomicUpdate& update, Configuration& conf) -> int;
-    void retire_overlays_without_crtc(Configuration& conf);
+    void retire_overlays(Configuration& conf);
     void restore_saved_crtc();
 
     mir::Fd const drm_fd_;
