@@ -317,7 +317,6 @@ void mga::AtomicKMSOutput::reset()
     {
         MIR_FATAL_ERROR("{}", e.what());
     }
-    conf->plane_capabilities = nullptr;
 }
 
 geom::Size mga::AtomicKMSOutput::size() const
@@ -423,8 +422,6 @@ bool mga::AtomicKMSOutput::set_crtc(FBHandle const& fb)
     if (ret)
     {
         mir::log_error("Failed to set CRTC: %s (%i)", mir::errno_to_cstr(-ret), -ret);
-        conf->current_crtc = nullptr;
-        conf->plane_capabilities = nullptr;
         return false;
     }
 
@@ -554,7 +551,7 @@ bool mga::AtomicKMSOutput::page_flip(PresentationState const& state)
     if (ret)
     {
         mir::log_error("Failed to schedule page flip: %s (%i)", mir::errno_to_cstr(-ret), -ret);
-        conf->plane_capabilities = nullptr;
+
         return false;
     }
 
@@ -882,11 +879,10 @@ void mga::AtomicKMSOutput::refresh_hardware_state()
             conf->connector_props = nullptr;
             conf->crtc_props = nullptr;
             conf->plane_props = nullptr;
+            conf->current_crtc = nullptr;
+            conf->current_plane = nullptr;
         }
     }
-
-    conf->current_plane = nullptr;
-    conf->current_crtc = nullptr;
 
     if (conf->connector->encoder_id)
     {
