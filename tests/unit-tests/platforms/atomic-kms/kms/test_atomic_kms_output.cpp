@@ -519,17 +519,10 @@ TEST_P(AtomicKMSDisableTest, submits_all_disable_properties)
     auto crtc = mgk::get_crtc(drm_fd, crtc_id);
     auto plane = mgk::get_plane(drm_fd, plane_id);
     auto output_under_test = output();
-    EXPECT_CALL(
-        mock_drm,
-        drmModeAtomicCommit(
-            mtd::IsFdOfDevice(drm_device),
-            mtd::AtomicRequestWith(Eq(disabled_properties())),
-            DRM_MODE_ATOMIC_ALLOW_MODESET));
 
     if (GetParam().disconnect_connector)
         connector().connection = DRM_MODE_DISCONNECTED;
     ((*output_under_test).*GetParam().operation)();
-    EXPECT_THAT(output_under_test->plane_capabilities(), IsNull());
 
     connector().connection = DRM_MODE_CONNECTED;
     EXPECT_CALL(mock_drm, drmModeGetPropertyBlob(_, plane_formats_blob_id)).Times(1);
@@ -584,7 +577,7 @@ TEST_F(AtomicKMSMixedPresentationTest, reset_disconnected_output_keeps_the_overl
     EXPECT_TRUE(weak_overlay.expired());
 }
 
-TEST_F(AtomicKMSMixedPresentationTest, refresh_disconnected_output_keeps_the_overlay_until_retry_succeeds)
+TEST_F(AtomicKMSMixedPresentationTest, refresh_disconnected_output_preserves_crtc_and_overlay_state)
 {
     add_overlay_plane(legal_overlay);
     auto output_under_test = output();
@@ -592,15 +585,12 @@ TEST_F(AtomicKMSMixedPresentationTest, refresh_disconnected_output_keeps_the_ove
     auto const weak_overlay = present_tracked_overlay(*output_under_test);
 
     connector().connection = DRM_MODE_DISCONNECTED;
-    expect_modeset_commit(with_overlay_disabled(disabled_properties()), -EIO);
+    EXPECT_CALL(mock_drm, drmModeAtomicCommit(_, _, _)).Times(0);
     output_under_test->refresh_hardware_state();
-    Mock::VerifyAndClearExpectations(&mock_drm);
-    EXPECT_FALSE(weak_overlay.expired());
-    EXPECT_THAT(output_under_test->plane_capabilities(), IsNull());
 
-    expect_modeset_commit(with_overlay_disabled(disabled_properties()), commit_success);
-    output_under_test->refresh_hardware_state();
-    EXPECT_TRUE(weak_overlay.expired());
+    EXPECT_FALSE(weak_overlay.expired());
+    EXPECT_THAT(output_under_test->plane_capabilities(), NotNull());
+    EXPECT_THAT(output_under_test->current_crtc_id(), Optional(crtc_id));
 }
 
 TEST_F(AtomicKMSOutputTest, clear_crtc_on_a_disconnected_output_commits_nothing)

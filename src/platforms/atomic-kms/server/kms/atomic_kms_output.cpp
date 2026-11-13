@@ -856,43 +856,7 @@ void mga::AtomicKMSOutput::set_gamma(mg::GammaCurves const& gamma)
 void mga::AtomicKMSOutput::refresh_hardware_state()
 {
     auto conf = configuration.lock();
-    conf->plane_capabilities = nullptr;
     conf->connector = kms::get_connector(drm_fd_, conf->connector->connector_id);
-
-    if (conf->current_crtc && (conf->connector->connection != DRM_MODE_CONNECTED))
-    {
-        AtomicUpdate update;
-        update.add_property(*conf->connector_props, "CRTC_ID", 0);
-        update.add_property(*conf->crtc_props, "ACTIVE", 0);
-        update.add_property(*conf->crtc_props, "MODE_ID", 0);
-        update.add_property(*conf->plane_props, "FB_ID", 0);
-        update.add_property(*conf->plane_props, "CRTC_ID", 0);
-
-        if (auto err = commit_disabling_overlays(update, *conf))
-        {
-            mir::log_warning("Failed to release resources for disconnected output: %s (%i)", mir::errno_to_cstr(-err), -err);
-            /* The output still owns its CRTC and planes, so keep that state. */
-            return;
-        }
-        else
-        {
-            conf->connector_props = nullptr;
-            conf->crtc_props = nullptr;
-            conf->plane_props = nullptr;
-            conf->current_crtc = nullptr;
-            conf->current_plane = nullptr;
-        }
-    }
-
-    if (conf->connector->encoder_id)
-    {
-        auto encoder = kms::get_encoder(drm_fd_, conf->connector->encoder_id);
-
-        if (encoder->crtc_id)
-        {
-            conf->current_crtc = kms::get_crtc(drm_fd_, encoder->crtc_id);
-        }
-    }
 }
 
 namespace
