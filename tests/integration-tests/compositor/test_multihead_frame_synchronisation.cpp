@@ -15,6 +15,7 @@
  */
 
 #include "src/server/compositor/multi_threaded_compositor.h"
+#include "src/server/compositor/occlusion.h"
 #include "src/server/report/null_report_factory.h"
 #include "src/server/scene/surface_stack.h"
 
@@ -32,6 +33,7 @@
 #include <mir/test/doubles/null_display_sync_group.h>
 #include <mir/test/doubles/stub_buffer.h>
 #include <mir/test/doubles/stub_cursor.h>
+#include <mir/test/doubles/stub_renderable.h>
 #include <mir/test/fake_shared.h>
 
 #include <gmock/gmock.h>
@@ -136,8 +138,8 @@ private:
     std::condition_variable cv;
 };
 
-/* Claims the buffer of every scene element, as a real compositor does when
- * rendering, and records which buffer each output last composited.
+/* Claims only visible buffers, as a real compositor does when rendering,
+ * and records which buffer each output last composited.
  */
 class StubDisplayBufferCompositorFactory : public mc::DisplayBufferCompositorFactory
 {
@@ -152,19 +154,27 @@ public:
     {
         struct RecordingCompositor : mc::DisplayBufferCompositor
         {
-            explicit RecordingCompositor(CompositionRecord& record) : record{record} {}
+            RecordingCompositor(CompositionRecord& record, geom::Rectangle view_area)
+                : record{record}, view_area{view_area} {}
 
             bool composite(mc::SceneElementSequence&& elements, mc::CompositionMode) override
             {
-                for (auto const& element : elements)
+                auto [occluded, visible] = mc::split_occluded_and_visible(std::move(elements), view_area);
+                for (auto const& element : occluded)
+                    element->occluded();
+                for (auto const& element : visible)
+                {
+                    element->rendered();
                     record.composited(element->renderable()->buffer()->id());
+                }
                 return true;
             }
 
             CompositionRecord& record;
+            geom::Rectangle const view_area;
         };
 
-        return std::make_unique<RecordingCompositor>(record_for(sink));
+        return std::make_unique<RecordingCompositor>(record_for(sink), sink.view_area());
     }
 
 private:
@@ -290,4 +300,29 @@ TEST_F(MultiheadFrameSynchronisation, every_output_composites_the_latest_buffer_
     EXPECT_TRUE(slow_output.wait_for_composition_of(buffer_c->id()))
         << "slow output is stuck on "
         << (slow_output.last_composited() == buffer_b->id() ? "buffer B" : "an unexpected buffer");
+}
+
+TEST_F(MultiheadFrameSynchronisation, output_stops_posting_when_a_spanning_surface_is_occluded_on_it)
+{
+    submit(buffer_a);
+    stack.add_surface(surface, mi::InputReceptionMode::normal);
+    auto const cover = std::make_shared<mtd::StubRenderable>(slow_output_area);
+    stack.add_input_visualization(cover);
+    compositor.start();
+
+    ASSERT_TRUE(fast_group.wait_for_posts_started(1));
+    ASSERT_TRUE(slow_group.wait_for_posts_started(1));
+    ASSERT_THAT(fast_output.last_composited(), Eq(buffer_a->id()));
+    ASSERT_THAT(slow_output.last_composited(), Eq(cover->buffer()->id()));
+
+    // Advance the visible output to the client's final buffer before releasing the covered output.
+    submit(buffer_b);
+    fast_group.release_post();
+    ASSERT_TRUE(fast_group.wait_for_posts_started(2));
+    ASSERT_THAT(fast_output.last_composited(), Eq(buffer_b->id()));
+
+    // Allow a damage-driven post and a catch-up pass, but no more without new submissions.
+    slow_group.run_freely();
+    EXPECT_FALSE(slow_group.wait_for_posts_started(4))
+        << "The covered output kept posting after the final client buffer";
 }
