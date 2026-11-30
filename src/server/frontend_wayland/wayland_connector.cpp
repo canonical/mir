@@ -44,6 +44,7 @@
 #include <mir/graphics/graphic_buffer_allocator.h>
 #include <mir/graphics/rendering_providers.h>
 #include <mir/frontend/wayland.h>
+#include <mir/wayland/resource.h>
 
 #include <future>
 #include <optional>
@@ -594,7 +595,7 @@ void mf::WaylandConnector::create_wayland_client(
         });
 }
 
-auto mf::WaylandConnector::scene_surface_for(scene::Session const& session, ProtocolId id) const
+auto mf::WaylandConnector::scene_surface_for(scene::Session const& session, WlObjectId id) const
     -> std::shared_ptr<scene::Surface>
 {
     return surface_registry->scene_surface_for(session, id);
@@ -639,6 +640,11 @@ bool mf::WaylandConnector::wl_display_global_filter_func(wl_client const* client
     auto const* const interface = wl_global_get_interface(global);
     auto const session = get_session(client);
     return extension_filter(session, interface->name);
+}
+
+mf::WlObjectId::WlObjectId(mw::Resource const& obj) noexcept
+    : value{wl_resource_get_id(obj.resource)}
+{
 }
 
 auto mir::frontend::get_session(wl_client const* wl_client) -> std::shared_ptr<scene::Session>

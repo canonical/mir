@@ -77,6 +77,15 @@ struct hash<::std::chrono::nanoseconds>
 
 namespace
 {
+/// The server-side id of the object a client-side proxy refers to
+struct ProxyObjectId : mf::WlObjectId
+{
+    explicit ProxyObjectId(wl_proxy* proxy) noexcept
+    {
+        value = wl_proxy_get_id(proxy);
+    }
+};
+
 /**
  * Smart-pointer-esque accessor for Mutex<> protected data.
  *
@@ -598,7 +607,7 @@ void miral::TestWlcsDisplayServer::position_window(wl_display* client_, wl_surfa
 {
     auto const fd = wl_display_get_fd(client_);
     auto const session = resource_mapper->session_for_fd(fd);
-    auto const id = wl_proxy_get_id(reinterpret_cast<wl_proxy*>(surface));
+    mf::WlObjectId const id = ProxyObjectId{reinterpret_cast<wl_proxy*>(surface)};
 
     if (!session)
         BOOST_THROW_EXCEPTION((std::out_of_range{"No session for client socket"}));

@@ -212,7 +212,7 @@ public:
     /// Intended for test/integration tooling.
     ///
     /// \returns the surface, or `nullptr` if it cannot be found
-    auto scene_surface_for(scene::Session const& session, ProtocolId id) const
+    auto scene_surface_for(scene::Session const& session, WlObjectId id) const
         -> std::shared_ptr<scene::Surface>;
 
     /// Runs callback the first time a wl_surface with the given id is created, or immediately if one currently exists

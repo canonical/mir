@@ -495,7 +495,7 @@ public:
     /// Intended for test/integration tooling.
     ///
     /// \returns the surface, or `nullptr` if it cannot be found
-    auto scene_surface_for_wayland_surface(scene::Session const& session, frontend::ProtocolId id) const
+    auto scene_surface_for_wayland_surface(scene::Session const& session, frontend::WlObjectId id) const
         -> std::shared_ptr<scene::Surface>;
 
     void add_wayland_extension(
