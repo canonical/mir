@@ -81,6 +81,7 @@ public:
                     };
                     functor(mutable_output);
                     // Copy back any changes to the mutable bits:
+                    output.logical_group_id = mutable_output.logical_group_id;
                     output.used = mutable_output.used;
                     output.top_left = mutable_output.top_left;
                     output.current_mode_index = mutable_output.current_mode_index;
