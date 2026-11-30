@@ -96,14 +96,16 @@ void add_plane_scanout(
 }
 
 auto overlays_retired_by(
-    std::span<mga::PlaneId const> current_overlays,
+    std::span<mga::ClientPlaneAssignment const> current_overlays,
     mga::PresentationState const& next_state)
 {
-    return current_overlays | std::views::filter([&next_state](mga::PlaneId const id) {
-        return std::ranges::none_of(
-            next_state.client_planes(),
-            [id](mga::ClientPlaneAssignment const& assignment) { return assignment.plane == id; });
-    });
+    return current_overlays
+        | std::views::transform(&mga::ClientPlaneAssignment::plane)
+        | std::views::filter([&next_state](mga::PlaneId const id) {
+            return std::ranges::none_of(
+                next_state.client_planes(),
+                [id](mga::ClientPlaneAssignment const& assignment) { return assignment.plane == id; });
+        });
 }
 
 template<std::ranges::view R>
@@ -289,13 +291,20 @@ void mga::AtomicKMSOutput::reset()
             update.add_property(*conf->plane_props, "FB_ID", 0);
             update.add_property(*conf->plane_props, "CRTC_ID", 0);
 
-            if (auto err = update.commit(drm_fd(), DRM_MODE_ATOMIC_ALLOW_MODESET))
+            if (auto err = commit_disabling_overlays(update, *conf))
             {
                 mir::log_warning("Failed to release resources for disconnected output: %s (%i)", mir::errno_to_cstr(-err), -err);
+                /* The output still owns its CRTC and planes, so keep that state and stop promoting. */
+                conf->plane_capabilities = nullptr;
+                return;
             }
 
             conf->crtc_props = nullptr;
             conf->plane_props = nullptr;
+        }
+        else if (!conf->current_crtc)
+        {
+            retire_overlays_without_crtc(*conf);
         }
     }
     catch (std::exception const& e)
@@ -378,9 +387,7 @@ bool mga::AtomicKMSOutput::set_crtc(FBHandle const& fb)
     update.add_property(*conf->plane_props, "CRTC_ID", conf->current_crtc->crtc_id);
     update.add_property(*conf->plane_props, "FB_ID", fb);
 
-    add_overlay_disable_properties(update, drm_fd_, std::span{conf->current_overlays});
-
-    auto ret = update.commit(drm_fd_, DRM_MODE_ATOMIC_ALLOW_MODESET);
+    auto const ret = commit_disabling_overlays(update, *conf);
     if (ret)
     {
         mir::log_error("Failed to set CRTC: %s (%i)", mir::errno_to_cstr(-ret), -ret);
@@ -388,8 +395,6 @@ bool mga::AtomicKMSOutput::set_crtc(FBHandle const& fb)
         conf->plane_capabilities = nullptr;
         return false;
     }
-
-    conf->current_overlays.clear();
 
     // We might have performed a modeset; update our view of the hardware state accordingly!
     conf->current_crtc = mgk::get_crtc(drm_fd_, conf->current_crtc->crtc_id);
@@ -435,7 +440,7 @@ void mga::AtomicKMSOutput::clear_crtc()
     update.add_property(*conf->plane_props, "FB_ID", 0);
     update.add_property(*conf->plane_props, "CRTC_ID", 0);
 
-    auto result = update.commit(drm_fd_, DRM_MODE_ATOMIC_ALLOW_MODESET);
+    auto const result = commit_disabling_overlays(update, *conf);
     if (result)
     {
         if (result == -EACCES || result == -EPERM)
@@ -446,17 +451,19 @@ void mga::AtomicKMSOutput::clear_crtc()
              * revoked device access before notifying us.
              *
              * Whatever we're switching to can handle the CRTCs; this should not be fatal.
+             * Losing DRM master does not prove that scanout stopped, so keep ownership of the
+             * CRTC and planes and stop promoting.
              */
             mir::log_info("Couldn't clear output %s (drmModeSetCrtc: %s (%i))",
                 mgk::connector_name(conf->connector).c_str(),
                 mir::errno_to_cstr(-result),
                 -result);
+            conf->plane_capabilities = nullptr;
+            return;
         }
-        else
-        {
-            MIR_FATAL_ERROR("Couldn't clear output {} (drmModeSetCrtc = {})",
-                        mgk::connector_name(conf->connector), result);
-        }
+
+        MIR_FATAL_ERROR("Couldn't clear output {} (drmModeSetCrtc = {})",
+                    mgk::connector_name(conf->connector), result);
     }
 
     conf->current_crtc = nullptr;
@@ -500,9 +507,7 @@ bool mga::AtomicKMSOutput::page_flip(PresentationState const& state)
         return false;
     }
 
-    conf->current_overlays = state.client_planes()
-        | std::views::transform([](auto const& assignment) { return assignment.plane; })
-        | std::ranges::to<std::vector>();
+    conf->current_overlays = std::ranges::to<std::vector>(state.client_planes());
 
     using_saved_crtc = false;
     return true;
@@ -605,6 +610,38 @@ auto mga::AtomicKMSOutput::try_add_plane_presentation_properties(
     // KMS plane state persists across commits; detach any current overlays not reused by state.
     add_overlay_disable_properties(update, drm_fd_, overlays_retired_by(conf.current_overlays, state));
     return true;
+}
+
+auto mga::AtomicKMSOutput::commit_disabling_overlays(AtomicUpdate& update, Configuration& conf) -> int
+{
+    add_overlay_disable_properties(
+        update, drm_fd_, conf.current_overlays | std::views::transform(&ClientPlaneAssignment::plane));
+
+    auto const result = update.commit(drm_fd_, DRM_MODE_ATOMIC_ALLOW_MODESET);
+    if (result == 0)
+    {
+        conf.current_overlays.clear();
+    }
+    return result;
+}
+
+void mga::AtomicKMSOutput::retire_overlays_without_crtc(Configuration& conf)
+{
+    /* Overlays can outlive the CRTC record (e.g. after a failed page flip); disable them on their own. */
+    if (conf.current_crtc || conf.current_overlays.empty())
+    {
+        return;
+    }
+
+    AtomicUpdate update;
+    if (auto err = commit_disabling_overlays(update, conf))
+    {
+        mir::log_warning(
+            "Failed to retire overlays for output %s: %s (%i)",
+            mgk::connector_name(conf.connector).c_str(),
+            mir::errno_to_cstr(-err),
+            -err);
+    }
 }
 
 void mga::AtomicKMSOutput::set_cursor_image(gbm_bo* buffer)
@@ -795,7 +832,6 @@ void mga::AtomicKMSOutput::refresh_hardware_state()
 {
     auto conf = configuration.lock();
     conf->plane_capabilities = nullptr;
-    conf->current_plane = nullptr;
     conf->connector = kms::get_connector(drm_fd_, conf->connector->connector_id);
 
     if (conf->current_crtc && (conf->connector->connection != DRM_MODE_CONNECTED))
@@ -807,12 +843,19 @@ void mga::AtomicKMSOutput::refresh_hardware_state()
         update.add_property(*conf->plane_props, "FB_ID", 0);
         update.add_property(*conf->plane_props, "CRTC_ID", 0);
 
-        update.commit(drm_fd(), DRM_MODE_ATOMIC_ALLOW_MODESET);
+        if (auto err = commit_disabling_overlays(update, *conf))
+        {
+            mir::log_warning("Failed to release resources for disconnected output: %s (%i)", mir::errno_to_cstr(-err), -err);
+            /* The output still owns its CRTC and planes, so keep that state. */
+            return;
+        }
 
         conf->connector_props = nullptr;
         conf->crtc_props = nullptr;
         conf->plane_props = nullptr;
     }
+
+    conf->current_plane = nullptr;
     conf->current_crtc = nullptr;
 
     if (conf->connector->encoder_id)
