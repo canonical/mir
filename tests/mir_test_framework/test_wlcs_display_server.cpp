@@ -243,18 +243,18 @@ public:
         session_for_fd_[client_fd] = session;
     }
 
-    /// Look up the Mir session for a client socket, or nullptr if unknown.
+    /// Look up the Mir session for a client socket, or nullptr if unknown or gone.
     auto session_for_fd(int client_fd) -> std::shared_ptr<mir::scene::Session>
     {
         std::lock_guard lock{mutex};
         if (auto const iter = session_for_fd_.find(client_fd); iter != session_for_fd_.end())
-            return iter->second;
+            return iter->second.lock();
         return nullptr;
     }
 
 private:
     std::mutex mutex;
-    std::unordered_map<int, std::shared_ptr<mir::scene::Session>> session_for_fd_;
+    std::unordered_map<int, std::weak_ptr<mir::scene::Session>> session_for_fd_;
 };
 
 class miral::TestWlcsDisplayServer::InputEventListener : public mir::input::SeatObserver
