@@ -378,14 +378,14 @@ bool mgw::DisplayClient::Output::post()
     };
 
     auto const frame_sync = std::make_shared<FrameSync>(surface);
-    owner_->spawn([frame_sync]()
-                  {
-                      frame_sync->init();
-                  });
 
     // The Framebuffer ensures that this swap_buffers call doesn't block...
     {
         std::lock_guard lock{mutex};
+        // wl_surface.frame is double-buffered: it must be requested before the
+        // commit issued by swap_buffers(), or the callback attaches to the
+        // *next* commit and wait_for_done() runs into its timeout.
+        frame_sync->init();
         next_frame->swap_buffers();
     }
     // ...so we need external synchronisation to throttle rendering.
