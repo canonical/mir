@@ -15,6 +15,8 @@ On normal return, it quiesces the thread pool and checks for a termination excep
 
 [`DisplayServer::run()`](../display_server.cpp) starts the compositor, input manager, input dispatcher, Wayland connector,
 and Xwayland connector in that order. After the main loop returns, it stops them in reverse order.
+If startup or dispatch unwinds after the Wayland connector starts, it stops XWayland before joining the Wayland dispatch
+thread. The Wayland connector destructor also joins any remaining dispatch thread before destroying the clients.
 `DisplayServer::stop()` calls the stop callback before it stops the main loop.
 
 ## Resource lifetimes

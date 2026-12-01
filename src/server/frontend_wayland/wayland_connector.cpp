@@ -45,7 +45,6 @@
 #include <mir/graphics/rendering_providers.h>
 #include <mir/frontend/wayland.h>
 
-#include <future>
 #include <optional>
 #include <sys/eventfd.h>
 #include <sys/stat.h>
@@ -507,26 +506,12 @@ catch (...)
 
 mf::WaylandConnector::~WaylandConnector()
 {
-    wl_display_destroy_clients(display.get());
-
+    // The dispatch thread can still own idle callbacks that destroy clients.
     if (dispatch_thread.joinable())
-    {
-        auto cleanup_promise = std::make_shared<std::promise<void>>();
-        auto cleanup_done = cleanup_promise->get_future();
-        executor->spawn(
-            [cleanup_promise, this]()
-            {
-                unbind_display(*allocator, display.get());
-                cleanup_promise->set_value();
-            });
-        cleanup_done.get();
-
         stop();
-    }
-    else
-    {
-        unbind_display(*allocator, display.get());
-    }
+
+    wl_display_destroy_clients(display.get());
+    unbind_display(*allocator, display.get());
     wl_event_source_remove(pause_source);
 }
 

@@ -17,9 +17,11 @@
 #include "src/server/frontend_wayland/wl_client.h"
 #include "src/server/frontend_wayland/wayland_connector.h"
 
+#include <mir/display_server.h>
 #include <mir/fd.h>
 #include <mir/frontend/session_authorizer.h>
 #include <mir/frontend/session_credentials.h>
+#include <mir/main_loop.h>
 #include <mir/scene/session.h>
 #include <mir/shell/shell.h>
 #include <mir/test/doubles/stub_shell.h>
@@ -45,6 +47,7 @@
 
 #include <memory>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -144,8 +147,64 @@ TEST(WlClient, accepted_connection_opens_one_session)
     wl_client_destroy(client);
 }
 
+TEST(WlClient, shutdown_cancels_pending_rejection_cleanup)
+{
+    auto const display = std::unique_ptr<wl_display, decltype(&wl_display_destroy)>{
+        wl_display_create(), &wl_display_destroy};
+    ASSERT_NE(display, nullptr);
+
+    auto const shell = std::make_shared<NiceMock<MockShell>>();
+    auto const authorizer = std::make_shared<StrictMock<MockSessionAuthorizer>>();
+    MockFunction<void(mf::WlClient&)> created;
+    MockFunction<void(int)> rejected;
+    EXPECT_CALL(*authorizer, connection_is_allowed(_)).WillOnce(Return(false));
+    EXPECT_CALL(*shell, open_session(_, _, _)).Times(0);
+    EXPECT_CALL(created, Call(_)).Times(0);
+    EXPECT_CALL(rejected, Call(_));
+    mf::WlClient::setup_new_client_handler(
+        display.get(), shell, authorizer, created.AsStdFunction(), rejected.AsStdFunction());
+
+    int sockets[2];
+    ASSERT_EQ(::socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sockets), 0);
+    mir::Fd const peer{sockets[1]};
+    auto const client = wl_client_create(display.get(), sockets[0]);
+    if (!client)
+        close(sockets[0]);
+    ASSERT_NE(client, nullptr);
+
+    auto const clients = wl_display_get_client_list(display.get());
+    ASSERT_FALSE(wl_list_empty(clients));
+    wl_display_destroy_clients(display.get());
+    EXPECT_TRUE(wl_list_empty(clients));
+    ASSERT_EQ(wl_event_loop_dispatch(wl_display_get_event_loop(display.get()), 0), 0);
+    char byte{};
+    EXPECT_EQ(recv(peer, &byte, sizeof byte, MSG_DONTWAIT), 0);
+}
+
 namespace
 {
+using ConnectionHandler = std::function<void(std::shared_ptr<ms::Session> const&)>;
+
+class MockConnector : public mf::Connector
+{
+public:
+    MOCK_METHOD(void, start, (), (override));
+    MOCK_METHOD(void, stop, (), (override));
+    MOCK_METHOD(int, client_socket_fd, (), (const, override));
+    MOCK_METHOD(int, client_socket_fd, (ConnectionHandler const&), (const, override));
+    MOCK_METHOD(std::optional<std::string>, socket_name, (), (const, override));
+};
+
+class ShutdownServerConfiguration : public mtf::StubbedServerConfiguration
+{
+public:
+    auto the_wayland_connector() -> std::shared_ptr<mf::Connector> override { return wayland; }
+    auto the_xwayland_connector() -> std::shared_ptr<mf::Connector> override { return xwayland; }
+
+    std::shared_ptr<MockConnector> const wayland = std::make_shared<StrictMock<MockConnector>>();
+    std::shared_ptr<MockConnector> const xwayland = std::make_shared<StrictMock<MockConnector>>();
+};
+
 class AuthorizedServerConfiguration : public mtf::StubbedServerConfiguration
 {
 public:
@@ -192,6 +251,26 @@ public:
 };
 }
 
+TEST(DisplayServerShutdown, stops_connectors_in_reverse_order_when_main_loop_throws)
+{
+    ShutdownServerConfiguration config;
+    auto const loop = config.the_main_loop();
+    mir::DisplayServer server{config};
+
+    InSequence sequence;
+    EXPECT_CALL(*config.wayland, start());
+    EXPECT_CALL(*config.xwayland, start());
+    EXPECT_CALL(*config.xwayland, stop());
+    EXPECT_CALL(*config.wayland, stop());
+
+    struct MainLoopFailure : std::runtime_error
+    {
+        MainLoopFailure() : std::runtime_error{"Main loop failure"} {}
+    };
+    loop->spawn([] { throw MainLoopFailure{}; });
+    EXPECT_THROW(server.run(), MainLoopFailure);
+}
+
 TEST_F(WaylandClientSockets, both_overloads_return_close_on_exec_sockets)
 {
     EXPECT_CALL(*config->authorizer, connection_is_allowed(_)).Times(2).WillRepeatedly(Return(true));
@@ -235,6 +314,56 @@ TEST_F(WaylandClientSockets, rejection_releases_the_connection_handler)
     connector->run_on_wayland_display([checked](wl_display*) { checked->set_value(); });
     ASSERT_EQ(done.wait_for(5s), std::future_status::ready);
     EXPECT_TRUE(weak.expired());
+}
+
+TEST_F(WaylandClientSockets, stops_dispatch_before_destroying_clients_during_unwind)
+{
+    struct DestructionProbe
+    {
+        wl_listener listener{};
+        mf::WaylandConnector* connector{};
+        int calls{};
+        std::atomic<bool> dispatched_during_destruction{false};
+    } probe;
+
+    auto running_connector = std::move(connector);
+    probe.connector = running_connector.get();
+    probe.listener.notify = [](wl_listener* listener, void*)
+    {
+        DestructionProbe* probe;
+        probe = wl_container_of(listener, probe, listener);
+        ++probe->calls;
+        // Work queued here can run only if client destruction starts before the dispatch thread stops.
+        probe->connector->run_on_wayland_display(
+            [probe](wl_display*) { probe->dispatched_during_destruction = true; });
+    };
+
+    EXPECT_CALL(*config->authorizer, connection_is_allowed(_)).WillOnce(Return(true));
+    mir::Fd const peer{running_connector->client_socket_fd()};
+    auto const ready = std::make_shared<std::promise<bool>>();
+    auto ready_result = ready->get_future();
+    running_connector->run_on_wayland_display(
+        [&probe, ready](wl_display* display)
+        {
+            auto const clients = wl_display_get_client_list(display);
+            auto const found = !wl_list_empty(clients);
+            if (found)
+                wl_client_add_destroy_listener(wl_client_from_link(clients->next), &probe.listener);
+            ready->set_value(found);
+        });
+    ASSERT_EQ(ready_result.wait_for(5s), std::future_status::ready);
+    ASSERT_TRUE(ready_result.get());
+
+    auto const unwind = [&]
+    {
+        auto const destroy_on_unwind = std::move(running_connector);
+        throw std::runtime_error{"Server stopped exceptionally"};
+    };
+    EXPECT_THROW(unwind(), std::runtime_error);
+    EXPECT_EQ(probe.calls, 1);
+    EXPECT_FALSE(probe.dispatched_during_destruction);
+    char byte{};
+    EXPECT_EQ(recv(peer, &byte, sizeof byte, MSG_DONTWAIT), 0);
 }
 
 TEST_F(WaylandClientSockets, socket_can_be_transferred_explicitly_across_exec)
