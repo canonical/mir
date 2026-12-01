@@ -424,7 +424,11 @@ mf::WaylandConnector::WaylandConnector(
 
     auto wayland_loop = wl_display_get_event_loop(display.get());
 
-    WlClient::setup_new_client_handler(display.get(), shell, session_authorizer, [this](WlClient& client)
+    WlClient::setup_new_client_handler(
+        display.get(),
+        shell,
+        session_authorizer,
+        [this](WlClient& client)
         {
             int const fd = wl_client_get_fd(client.raw_client());
             auto const handler_iter = connect_handlers.find(fd);
@@ -435,6 +439,10 @@ mf::WaylandConnector::WaylandConnector(
                 connect_handlers.erase(handler_iter);
                 callback(client.client_session());
             }
+        },
+        [this](int fd)
+        {
+            connect_handlers.erase(fd);
         });
 
     pause_source = wl_event_loop_add_fd(wayland_loop, pause_signal, WL_EVENT_READABLE, &halt_eventloop, display.get());
@@ -517,7 +525,7 @@ int mf::WaylandConnector::client_socket_fd() const
 
     char const* error = nullptr;
 
-    if (socketpair(AF_LOCAL, SOCK_STREAM, 0, socket_fd))
+    if (socketpair(AF_LOCAL, SOCK_STREAM | SOCK_CLOEXEC, 0, socket_fd))
     {
         error = "Could not create socket pair";
     }
@@ -551,7 +559,7 @@ int mf::WaylandConnector::client_socket_fd(
 
     char const* error = nullptr;
 
-    if (socketpair(AF_LOCAL, SOCK_STREAM, 0, socket_fd))
+    if (socketpair(AF_LOCAL, SOCK_STREAM | SOCK_CLOEXEC, 0, socket_fd))
     {
         error = "Could not create socket pair";
     }
@@ -563,6 +571,7 @@ int mf::WaylandConnector::client_socket_fd(
                         connect_handlers[socket] = std::move(connect_handler);
                         if (!wl_client_create(display, socket))
                         {
+                            connect_handlers.erase(socket);
                             mir::log_error(
                                 "Failed to create Wayland client object: %s (errno %i)",
                                 mir::errno_to_cstr(errno),

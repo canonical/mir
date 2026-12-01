@@ -49,7 +49,8 @@ public:
         wl_display* display,
         std::shared_ptr<shell::Shell> const& shell,
         std::shared_ptr<SessionAuthorizer> const& session_authorizer,
-        std::function<void(WlClient&)>&& client_created_callback);
+        std::function<void(WlClient&)>&& client_created_callback,
+        std::function<void(int)>&& client_rejected_callback);
 
     ~WlClient();
 

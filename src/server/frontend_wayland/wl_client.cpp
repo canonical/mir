@@ -39,10 +39,12 @@ struct ConstructionCtx
     ConstructionCtx(
         std::shared_ptr<msh::Shell> const& shell,
         std::shared_ptr<mf::SessionAuthorizer> const& session_authorizer,
-        std::function<void(mf::WlClient&)>&& client_created_callback)
+        std::function<void(mf::WlClient&)>&& client_created_callback,
+        std::function<void(int)>&& client_rejected_callback)
         : shell{shell},
           session_authorizer{session_authorizer},
-          client_created_callback{std::make_unique<std::function<void(mf::WlClient&)>>(std::move(client_created_callback))}
+          client_created_callback{std::make_unique<std::function<void(mf::WlClient&)>>(std::move(client_created_callback))},
+          client_rejected_callback{std::make_unique<std::function<void(int)>>(std::move(client_rejected_callback))}
     {
     }
 
@@ -52,6 +54,7 @@ struct ConstructionCtx
     std::shared_ptr<mf::SessionAuthorizer> const session_authorizer;
     /// Needs to be a pointer so std::is_standard_layout passes
     mir::StdLayoutUPtr<std::function<void(mf::WlClient&)>> const client_created_callback;
+    mir::StdLayoutUPtr<std::function<void(int)>> const client_rejected_callback;
 };
 
 static_assert(
@@ -81,9 +84,14 @@ void mf::WlClient::setup_new_client_handler(
     wl_display* display,
     std::shared_ptr<shell::Shell> const& shell,
     std::shared_ptr<SessionAuthorizer> const& session_authorizer,
-    std::function<void(WlClient&)>&& client_created_callback)
+    std::function<void(WlClient&)>&& client_created_callback,
+    std::function<void(int)>&& client_rejected_callback)
 {
-    auto context = new ConstructionCtx{shell, session_authorizer, std::move(client_created_callback)};
+    auto context = new ConstructionCtx{
+        shell,
+        session_authorizer,
+        std::move(client_created_callback),
+        std::move(client_rejected_callback)};
 
     context->client_construction_listener.notify = &handle_client_created;
     wl_display_add_client_created_listener(display, &context->client_construction_listener);
@@ -141,6 +149,7 @@ void mf::WlClient::handle_client_created(wl_listener* listener, void* data)
     SessionCredentials creds{client_sock};
     if (!construction_context->session_authorizer->connection_is_allowed(creds))
     {
+        (*construction_context->client_rejected_callback)(wl_client_get_fd(client));
         wl_client_destroy(client);
         return;
     }
