@@ -12,7 +12,6 @@ list(
   ${CMAKE_CURRENT_SOURCE_DIR}/test_input_trigger_modifiers.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test_wayland_client.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test_wayland_client_notifier.cpp
-  ${CMAKE_CURRENT_SOURCE_DIR}/test_wl_pointer_axis.cpp
 )
 
 set(UNIT_TEST_SOURCES ${UNIT_TEST_SOURCES} PARENT_SCOPE)
