@@ -79,7 +79,11 @@ public:
 
     void for_each(mw::Client* client, std::function<void(T*)> func)
     {
-        for (auto listener: listeners[client])
+        auto const client_listeners = listeners.find(client);
+        if (client_listeners == listeners.end())
+            return;
+
+        for (auto listener : client_listeners->second)
             func(listener);
     }
 
