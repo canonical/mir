@@ -51,6 +51,7 @@ namespace
 {
 constexpr char const* drm_device{"/dev/dri/card0"};
 constexpr uint32_t no_flags{0};
+constexpr int commit_success{0};
 constexpr int mode_width{1920};
 constexpr int mode_height{1080};
 geom::Size const requested_mode_size{mode_width, mode_height};
@@ -363,7 +364,7 @@ public:
 
     void expect_modeset_commit(
         std::map<AtomicPropertyKey, uint64_t> expected_properties,
-        int result = 0)
+        int result)
     {
         EXPECT_CALL(
             mock_drm,
@@ -550,7 +551,7 @@ TEST_F(AtomicKMSMixedPresentationTest, clear_crtc_without_drm_master_keeps_the_o
     EXPECT_FALSE(weak_overlay.expired());
     EXPECT_THAT(output_under_test->plane_capabilities(), IsNull());
 
-    expect_modeset_commit(with_overlay_disabled(disabled_properties()));
+    expect_modeset_commit(with_overlay_disabled(disabled_properties()), commit_success);
     output_under_test->clear_crtc();
     EXPECT_TRUE(weak_overlay.expired());
 }
@@ -569,7 +570,7 @@ TEST_F(AtomicKMSMixedPresentationTest, reset_disconnected_output_keeps_the_overl
     EXPECT_FALSE(weak_overlay.expired());
     EXPECT_THAT(output_under_test->plane_capabilities(), IsNull());
 
-    expect_modeset_commit(with_overlay_disabled(disabled_properties()));
+    expect_modeset_commit(with_overlay_disabled(disabled_properties()), commit_success);
     output_under_test->reset();
     EXPECT_TRUE(weak_overlay.expired());
 }
@@ -588,7 +589,7 @@ TEST_F(AtomicKMSMixedPresentationTest, refresh_disconnected_output_keeps_the_ove
     EXPECT_FALSE(weak_overlay.expired());
     EXPECT_THAT(output_under_test->plane_capabilities(), IsNull());
 
-    expect_modeset_commit(with_overlay_disabled(disabled_properties()));
+    expect_modeset_commit(with_overlay_disabled(disabled_properties()), commit_success);
     output_under_test->refresh_hardware_state();
     EXPECT_TRUE(weak_overlay.expired());
 }
@@ -604,7 +605,7 @@ TEST_F(AtomicKMSMixedPresentationTest, reset_keeps_the_overlay_until_set_crtc_di
     output_under_test->reset();
     EXPECT_FALSE(weak_overlay.expired());
 
-    expect_modeset_commit(set_crtc_disabling_the_overlay(*this));
+    expect_modeset_commit(set_crtc_disabling_the_overlay(*this), commit_success);
     EXPECT_TRUE(output_under_test->set_crtc(StubFramebuffer{primary_framebuffer_id}));
     EXPECT_TRUE(weak_overlay.expired());
 }
@@ -627,7 +628,7 @@ TEST_F(AtomicKMSMixedPresentationTest, reset_keeps_the_overlay_left_by_a_failed_
     Mock::VerifyAndClearExpectations(&mock_drm);
     EXPECT_FALSE(weak_overlay.expired());
 
-    expect_modeset_commit(with_overlay_disabled({}));
+    expect_modeset_commit(with_overlay_disabled({}), commit_success);
     output_under_test->reset();
     EXPECT_TRUE(weak_overlay.expired());
 }
