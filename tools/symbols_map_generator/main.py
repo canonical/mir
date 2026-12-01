@@ -76,9 +76,14 @@ def find_libclang() -> Optional[str]:
 
 
 HIDDEN_SYMBOLS = {
+    "miral::ApplicationInfo::add_window*;",
+    "miral::ApplicationInfo::remove_window*;",
     "miral::SessionLockListener::?SessionLockListener*;",
     "miral::WaylandExtensions::Context::?Context*;",
     "miral::WaylandExtensions::Context::Context*;",
+    "miral::WaylandExtensions::EnableInfo::EnableInfo*;",
+    "miral::WindowInfo::add_child*;",
+    "miral::WindowInfo::remove_child*;",
     "vtable?for?miral::WaylandExtensions::Context;",
     "mir::DefaultServerConfiguration::pointer_input_dispatcher*;",
     "miral::CursorScale::CursorScale*;",
