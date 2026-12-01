@@ -13,18 +13,39 @@
  */
 
 #include <mir/frontend/connector.h>
+#include <mir/raii.h>
 #include <mir_test_framework/stubbed_server_configuration.h>
 #include <mir_test_framework/temporary_environment_value.h>
 
+#include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
+#include <cerrno>
 #include <cstdlib>
 #include <filesystem>
-#include <stdexcept>
+#include <string_view>
 #include <sys/stat.h>
 #include <system_error>
 
 namespace mtf = mir_test_framework;
+
+namespace
+{
+thread_local bool fail_pinned_socket_chmod = false;
+}
+
+extern "C" int __real_chmod(char const* path, mode_t mode);
+
+extern "C" int __wrap_chmod(char const* path, mode_t mode)
+{
+    if (fail_pinned_socket_chmod && std::string_view{path}.starts_with("/proc/self/fd/"))
+    {
+        errno = EACCES;
+        return -1;
+    }
+
+    return __real_chmod(path, mode);
+}
 
 namespace
 {
@@ -92,7 +113,10 @@ TEST_F(WaylandSocketPermissions, rejects_relative_display_without_runtime_dir)
         mtf::TemporaryEnvironmentValue const runtime{"XDG_RUNTIME_DIR", value};
         mtf::StubbedServerConfiguration config;
         auto const main_loop = config.the_main_loop();
-        EXPECT_THROW(config.the_wayland_connector(), std::system_error);
+        EXPECT_THAT(
+            [&] { (void)config.the_wayland_connector(); },
+            testing::Throws<std::system_error>(
+                testing::Property(&std::system_error::code, testing::Eq(std::errc::no_such_file_or_directory))));
     }
 }
 
@@ -103,5 +127,29 @@ TEST_F(WaylandSocketPermissions, fails_if_socket_cannot_be_created)
     mtf::StubbedServerConfiguration config;
     auto const main_loop = config.the_main_loop();
     EXPECT_THROW(config.the_wayland_connector(), std::system_error);
+    EXPECT_FALSE(std::filesystem::exists(socket_path));
+}
+
+TEST_F(WaylandSocketPermissions, fails_if_socket_permissions_cannot_be_changed)
+{
+    auto const socket_path = runtime_dir / "wayland-test";
+    mtf::TemporaryEnvironmentValue const display{"WAYLAND_DISPLAY", socket_path.c_str()};
+    mtf::StubbedServerConfiguration config;
+    auto const main_loop = config.the_main_loop();
+    auto const chmod_failure = mir::raii::paired_calls(
+        [] { fail_pinned_socket_chmod = true; },
+        [] { fail_pinned_socket_chmod = false; });
+
+    try
+    {
+        (void)config.the_wayland_connector();
+        FAIL() << "Expected Wayland socket permission setup to fail";
+    }
+    catch (std::system_error const& error)
+    {
+        EXPECT_EQ(error.code(), std::errc::permission_denied);
+        EXPECT_THAT(error.what(), testing::HasSubstr(socket_path.string()));
+    }
+
     EXPECT_FALSE(std::filesystem::exists(socket_path));
 }

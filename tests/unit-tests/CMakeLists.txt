@@ -223,6 +223,9 @@ target_link_libraries(mir_unit_tests
   mir-test-doubles-platform-static
   )
 
+# Let the Wayland socket tests inject a chmod failure.
+target_link_options(mir_unit_tests PRIVATE "LINKER:--wrap=chmod")
+
 if (MIR_ENABLE_RUST)
   target_link_libraries(mir_unit_tests
     mirwayland_rs

@@ -420,8 +420,9 @@ mf::WaylandConnector::WaylandConnector(
                 auto const runtime_dir = std::getenv("XDG_RUNTIME_DIR");
                 if (!runtime_dir || !*runtime_dir)
                 {
-                    BOOST_THROW_EXCEPTION(std::runtime_error{
-                        "XDG_RUNTIME_DIR is required for a relative Wayland socket path"});
+                    BOOST_THROW_EXCEPTION(std::system_error(
+                        ENOENT, std::system_category(),
+                        "XDG_RUNTIME_DIR is required for a relative Wayland socket path"));
                 }
 
                 socket_path = std::filesystem::path{runtime_dir} / socket_path;
