@@ -45,6 +45,7 @@
 #include <mir/graphics/rendering_providers.h>
 #include <mir/frontend/wayland.h>
 
+#include <filesystem>
 #include <future>
 #include <optional>
 #include <sys/eventfd.h>
@@ -411,9 +412,15 @@ mf::WaylandConnector::WaylandConnector(
     {
         if (arw_socket)
         {
-            chmod((std::string{std::getenv("XDG_RUNTIME_DIR")} + "/" + wayland_display).c_str(),
-                  S_IRUSR|S_IWUSR| S_IRGRP|S_IWGRP | S_IROTH|S_IWOTH);
-        };
+            auto socket_path = std::filesystem::path{wayland_display};
+            if (socket_path.is_relative())
+            {
+                if (auto const runtime_dir = std::getenv("XDG_RUNTIME_DIR"))
+                    socket_path = std::filesystem::path{runtime_dir} / socket_path;
+            }
+
+            chmod(socket_path.c_str(), S_IRUSR|S_IWUSR| S_IRGRP|S_IWGRP | S_IROTH|S_IWOTH);
+        }
 
         this->wayland_display = wayland_display;
     }
