@@ -69,7 +69,7 @@ execute: |
       | sort \
       | uniq -c > "${CCACHE_DIR}/ccache.uncacheable-commands"
 
-    ccache --show-stats --zero-stats > ${CCACHE_DIR}/ccache.stats
+    ccache --show-stats --verbose --zero-stats > ${CCACHE_DIR}/ccache.stats
 
     if [ "${SPREAD_SYSTEM}" = "${SPREAD_VARIANT/_/-}" ]; then
       dnf install ${TEST_PKGS[@]}
