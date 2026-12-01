@@ -70,7 +70,7 @@ public:
     auto output_geometry_scale() -> float override { return output_geometry_scale_; }
 
 private:
-    WlClient(wl_client* client, std::shared_ptr<scene::Session> const& session, shell::Shell* shell);
+    WlClient(wl_client* client, shell::Shell* shell);
 
     static void handle_client_created(wl_listener* listener, void* data);
     static void handle_client_destroyed(wl_listener* listener, void* data);
@@ -79,7 +79,7 @@ private:
     shell::Shell* const shell;
     wl_client* const client;
     wl_display* const display;
-    std::shared_ptr<scene::Session> const session;
+    std::shared_ptr<scene::Session> session;
 
     std::shared_ptr<WlClient> owned_self;
     std::deque<std::pair<uint32_t, std::shared_ptr<MirEvent const>>> serial_event_pairs;

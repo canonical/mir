@@ -22,14 +22,15 @@
 #include <mir/shell/shell.h>
 #include <mir/scene/session.h>
 #include <mir/fatal.h>
+#include <mir/log.h>
 
 #include <wayland-server-core.h>
 
+#include <exception>
 #include <new>
 #include <sys/socket.h>
 
 namespace mf = mir::frontend;
-namespace ms = mir::scene;
 namespace msh = mir::shell;
 
 namespace
@@ -151,7 +152,19 @@ void mf::WlClient::setup_new_client_handler(
 
 mf::WlClient::~WlClient()
 {
-    shell->close_session(session);
+    if (session)
+    {
+        try
+        {
+            shell->close_session(session);
+        }
+        catch (...)
+        {
+            mir::log(
+                mir::logging::Severity::error, MIR_LOG_COMPONENT, std::current_exception(),
+                "Failed to close Wayland client session");
+        }
+    }
     unregister_client(client);
 }
 
@@ -178,11 +191,10 @@ auto mf::WlClient::event_for(uint32_t serial) -> std::optional<std::shared_ptr<M
     return std::nullopt;
 }
 
-mf::WlClient::WlClient(wl_client* client, std::shared_ptr<ms::Session> const& session, msh::Shell* shell)
+mf::WlClient::WlClient(wl_client* client, msh::Shell* shell)
     : shell{shell},
       client{client},
-      display{wl_client_get_display(client)},
-      session{session}
+      display{wl_client_get_display(client)}
 {
 }
 
@@ -193,30 +205,51 @@ void mf::WlClient::handle_client_created(wl_listener* listener, void* data)
     ConstructionCtx* construction_context;
     construction_context = wl_container_of(listener, construction_context, client_construction_listener);
 
-    Fd const client_sock{IntOwnedFd{wl_client_get_fd(client)}};
-    SessionCredentials creds{client_sock};
-    if (!construction_context->session_authorizer->connection_is_allowed(creds))
+    std::shared_ptr<WlClient> accepted;
+    try
     {
-        (*construction_context->client_rejected_callback)(wl_client_get_fd(client));
-        destroy_rejected_client(client);
-        return;
+        Fd const client_sock{IntOwnedFd{wl_client_get_fd(client)}};
+        SessionCredentials creds{client_sock};
+        if (construction_context->session_authorizer->connection_is_allowed(creds))
+        {
+            // Allocate the client and listener before opening a session that needs cleanup.
+            auto shared = std::shared_ptr<WlClient>{
+                new WlClient{client, construction_context->shell.get()}};
+            auto client_context = std::make_unique<ClientCtx>(shared.get(), wl_listener{});
+            shared->session = construction_context->shell->open_session(std::move(creds), client_sock, "");
+            register_client(client, shared);
+
+            client_context->destroy_listener.notify = &handle_client_destroyed;
+            wl_client_add_destroy_listener(client, &client_context->destroy_listener);
+            client_context.release();
+            shared->owned_self = shared;
+            accepted = std::move(shared);
+        }
+    }
+    catch (...)
+    {
+        // Keep exceptions inside the listener so wl_client_create() can return with FD ownership intact.
+        mir::log(
+            mir::logging::Severity::error, MIR_LOG_COMPONENT, std::current_exception(),
+            "Failed to initialize Wayland client");
     }
 
-    auto session = construction_context->shell->open_session(
-        std::move(creds), client_sock, "");
+    if (!accepted)
+        destroy_rejected_client(client);
 
-    // Can't use std::make_shared because WlClient constructor is private
-    auto shared = std::shared_ptr<mf::WlClient>{
-        new mf::WlClient{client, session, construction_context->shell.get()}};
-    register_client(client, shared);
-
-    auto client_context = new ClientCtx{shared.get(), {}};
-    client_context->destroy_listener.notify = &handle_client_destroyed;
-    wl_client_add_destroy_listener(client, &client_context->destroy_listener);
-
-    client_context->client->owned_self = std::move(shared);
-
-    (*construction_context->client_created_callback)(*client_context->client);
+    try
+    {
+        if (accepted)
+            (*construction_context->client_created_callback)(*accepted);
+        else
+            (*construction_context->client_rejected_callback)(wl_client_get_fd(client));
+    }
+    catch (...)
+    {
+        mir::log(
+            mir::logging::Severity::error, MIR_LOG_COMPONENT, std::current_exception(),
+            "Failed to notify Wayland client creation handler");
+    }
 }
 
 auto mf::WlClient::has_session(wl_client* client) -> bool

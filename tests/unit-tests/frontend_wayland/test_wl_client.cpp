@@ -40,6 +40,7 @@
 #include <filesystem>
 #include <fcntl.h>
 #include <future>
+#include <poll.h>
 #include <spawn.h>
 #include <sys/socket.h>
 #include <sys/wait.h>
@@ -145,6 +146,40 @@ TEST(WlClient, accepted_connection_opens_one_session)
     ASSERT_NE(client, nullptr);
     EXPECT_EQ(fcntl(wl_client_get_fd(client), F_GETFD), FD_CLOEXEC);
     wl_client_destroy(client);
+}
+
+TEST(WlClient, session_open_exception_rejects_client_without_interrupting_wayland_creation)
+{
+    auto const display = std::unique_ptr<wl_display, decltype(&wl_display_destroy)>{
+        wl_display_create(), &wl_display_destroy};
+    ASSERT_NE(display, nullptr);
+
+    auto const shell = std::make_shared<NiceMock<MockShell>>();
+    auto const authorizer = std::make_shared<StrictMock<MockSessionAuthorizer>>();
+    MockFunction<void(mf::WlClient&)> created;
+    MockFunction<void(int)> rejected;
+    EXPECT_CALL(*authorizer, connection_is_allowed(_)).WillOnce(Return(true));
+    EXPECT_CALL(*shell, open_session(_, _, _)).WillOnce(Throw(std::runtime_error{"Session setup failed"}));
+    EXPECT_CALL(created, Call(_)).Times(0);
+    mf::WlClient::setup_new_client_handler(
+        display.get(), shell, authorizer, created.AsStdFunction(), rejected.AsStdFunction());
+
+    int sockets[2];
+    ASSERT_EQ(::socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sockets), 0);
+    mir::Fd const peer{sockets[1]};
+    EXPECT_CALL(rejected, Call(sockets[0]));
+    wl_client* client = nullptr;
+    ASSERT_NO_THROW(client = wl_client_create(display.get(), sockets[0]));
+    if (!client)
+        close(sockets[0]);
+    ASSERT_NE(client, nullptr);
+    EXPECT_FALSE(mf::WlClient::has_session(client));
+    EXPECT_EQ(fcntl(sockets[0], F_GETFD), FD_CLOEXEC);
+
+    ASSERT_EQ(wl_event_loop_dispatch(wl_display_get_event_loop(display.get()), 0), 0);
+    EXPECT_TRUE(wl_list_empty(wl_display_get_client_list(display.get())));
+    char byte{};
+    EXPECT_EQ(recv(peer, &byte, sizeof byte, MSG_DONTWAIT), 0);
 }
 
 TEST(WlClient, shutdown_cancels_pending_rejection_cleanup)
@@ -313,6 +348,23 @@ TEST_F(WaylandClientSockets, rejection_releases_the_connection_handler)
     auto done = checked->get_future();
     connector->run_on_wayland_display([checked](wl_display*) { checked->set_value(); });
     ASSERT_EQ(done.wait_for(5s), std::future_status::ready);
+    EXPECT_TRUE(weak.expired());
+}
+
+TEST_F(WaylandClientSockets, authorizer_exception_releases_handler_and_closes_server_endpoint)
+{
+    EXPECT_CALL(*config->authorizer, connection_is_allowed(_))
+        .WillOnce(Throw(std::runtime_error{"Authorization failed"}));
+    auto capture = std::make_shared<int>(0);
+    std::weak_ptr<int> const weak = capture;
+    mir::Fd const peer{connector->client_socket_fd(
+        [capture](auto const&) { ADD_FAILURE() << "Failed client called its connection handler"; })};
+    capture.reset();
+
+    pollfd event{.fd = peer, .events = POLLIN, .revents = 0};
+    ASSERT_EQ(poll(&event, 1, 5000), 1);
+    char byte{};
+    EXPECT_EQ(recv(peer, &byte, sizeof byte, MSG_DONTWAIT), 0);
     EXPECT_TRUE(weak.expired());
 }
 
