@@ -52,6 +52,8 @@ public:
         std::function<void(WlClient&)>&& client_created_callback,
         std::function<void(int)>&& client_rejected_callback);
 
+    static auto has_session(wl_client* client) -> bool;
+
     ~WlClient();
 
     auto raw_client() const -> wl_client* override { return client; }

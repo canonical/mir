@@ -55,6 +55,7 @@
 
 #include <functional>
 #include <type_traits>
+#include <utility>
 #include <cstdlib>
 
 namespace mf = mir::frontend;
@@ -158,6 +159,33 @@ void WlCompositor::Instance::create_region(wl_resource* new_region)
 
 namespace
 {
+struct ClientSocketPair
+{
+    ClientSocketPair()
+    {
+        if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, fds) == -1)
+        {
+            BOOST_THROW_EXCEPTION(std::system_error(
+                errno, std::system_category(), "Could not create Wayland socket pair"));
+        }
+    }
+
+    ~ClientSocketPair()
+    {
+        for (auto fd : fds)
+        {
+            if (fd != mir::Fd::invalid)
+                close(fd);
+        }
+    }
+
+    ClientSocketPair(ClientSocketPair const&) = delete;
+    auto operator=(ClientSocketPair const&) -> ClientSocketPair& = delete;
+
+    enum { server, client, size };
+    int fds[size];
+};
+
 int halt_eventloop(int fd, uint32_t /*mask*/, void* data)
 {
     auto display = static_cast<wl_display*>(data);
@@ -435,9 +463,21 @@ mf::WaylandConnector::WaylandConnector(
 
             if (handler_iter != std::end(connect_handlers))
             {
-                auto const callback = handler_iter->second;
+                auto callback = std::move(handler_iter->second);
                 connect_handlers.erase(handler_iter);
-                callback(client.client_session());
+
+                try
+                {
+                    callback(client.client_session());
+                }
+                catch (...)
+                {
+                    mir::log(
+                        mir::logging::Severity::error,
+                        MIR_LOG_COMPONENT,
+                        std::current_exception(),
+                        "Exception in Wayland client connection handler");
+                }
             }
         },
         [this](int fd)
@@ -520,71 +560,37 @@ void mf::WaylandConnector::stop()
 
 int mf::WaylandConnector::client_socket_fd() const
 {
-    enum { server, client, size };
-    int socket_fd[size];
-
-    char const* error = nullptr;
-
-    if (socketpair(AF_LOCAL, SOCK_STREAM | SOCK_CLOEXEC, 0, socket_fd))
-    {
-        error = "Could not create socket pair";
-    }
-    else
-    {
-        // TODO: Wait on the result of wl_client_create so we can throw an exception on failure.
-        executor->spawn(
-                [socket = socket_fd[server], display = display.get()]()
-                {
-                    if (!wl_client_create(display, socket))
-                    {
-                        mir::log_error(
-                            "Failed to create Wayland client object: %s (errno %i)",
-                            mir::errno_to_cstr(errno),
-                            errno);
-                    }
-                });
-    }
-
-    if (error)
-        BOOST_THROW_EXCEPTION((std::system_error{errno, std::system_category(), error}));
-
-    return socket_fd[client];
+    return client_socket_fd({});
 }
 
 int mf::WaylandConnector::client_socket_fd(
     std::function<void(std::shared_ptr<scene::Session> const& session)> const& connect_handler) const
 {
-    enum { server, client, size };
-    int socket_fd[size];
+    auto const sockets = std::make_shared<ClientSocketPair>();
+    // Socket ownership follows queued work, including work discarded during shutdown.
+    executor->spawn(
+        [this, sockets, callback = connect_handler]() mutable
+        {
+            auto& fd = sockets->fds[ClientSocketPair::server];
+            if (callback)
+                connect_handlers.emplace(fd, std::move(callback));
 
-    char const* error = nullptr;
-
-    if (socketpair(AF_LOCAL, SOCK_STREAM | SOCK_CLOEXEC, 0, socket_fd))
-    {
-        error = "Could not create socket pair";
-    }
-    else
-    {
-        executor->spawn(
-                [socket = socket_fd[server], display = display.get(), this, connect_handler]()
-                    {
-                        connect_handlers[socket] = std::move(connect_handler);
-                        if (!wl_client_create(display, socket))
-                        {
-                            connect_handlers.erase(socket);
-                            mir::log_error(
-                                "Failed to create Wayland client object: %s (errno %i)",
-                                mir::errno_to_cstr(errno),
-                                errno);
-                        }
-                    });
-        // TODO: Wait on the result of wl_client_create so we can throw an exception on failure.
-    }
-
-    if (error)
-        BOOST_THROW_EXCEPTION((std::system_error{errno, std::system_category(), error}));
-
-    return socket_fd[client];
+            if (wl_client_create(display.get(), fd))
+            {
+                fd = mir::Fd::invalid;
+            }
+            else
+            {
+                auto const error = errno;
+                connect_handlers.erase(fd);
+                mir::log_error(
+                    "Failed to create Wayland client object: %s (errno %i)",
+                    mir::errno_to_cstr(error),
+                    error);
+            }
+        });
+    // Client creation remains asynchronous and a failed connection closes the peer.
+    return std::exchange(sockets->fds[ClientSocketPair::client], int{mir::Fd::invalid});
 }
 
 void mf::WaylandConnector::run_on_wayland_display(std::function<void(wl_display*)> const& functor)

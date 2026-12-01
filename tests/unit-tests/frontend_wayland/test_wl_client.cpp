@@ -15,6 +15,7 @@
  */
 
 #include "src/server/frontend_wayland/wl_client.h"
+#include "src/server/frontend_wayland/wayland_connector.h"
 
 #include <mir/fd.h>
 #include <mir/frontend/session_authorizer.h>
@@ -22,21 +23,36 @@
 #include <mir/scene/session.h>
 #include <mir/shell/shell.h>
 #include <mir/test/doubles/stub_shell.h>
+#include <mir/test/doubles/stub_session.h>
+#include <mir_test_framework/stubbed_server_configuration.h>
+#include <mir_test_framework/temporary_environment_value.h>
 
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
 #include <wayland-server-core.h>
 
+#include <atomic>
+#include <chrono>
+#include <cstdlib>
+#include <filesystem>
+#include <fcntl.h>
+#include <future>
+#include <spawn.h>
 #include <sys/socket.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include <memory>
+#include <optional>
 #include <string>
+#include <vector>
 
 namespace mf = mir::frontend;
 namespace ms = mir::scene;
 namespace mtd = mir::test::doubles;
+namespace mtf = mir_test_framework;
+using namespace std::chrono_literals;
 
 using namespace testing;
 
@@ -77,10 +93,175 @@ TEST(WlClient, rejected_connection_invokes_rejection_callback)
     EXPECT_CALL(*authorizer, connection_is_allowed(_))
         .WillOnce(Return(false));
 
-    (void)wl_client_create(display.get(), sockets[0]);
+    mir::Fd const peer{sockets[1]};
+    EXPECT_CALL(*shell, open_session(_, _, _)).Times(0);
+    auto const client = wl_client_create(display.get(), sockets[0]);
 
     EXPECT_EQ(rejected_fd, sockets[0]);
     EXPECT_FALSE(client_created);
 
-    ::close(sockets[1]);
+    if (!client)
+        close(sockets[0]);
+    ASSERT_NE(client, nullptr);
+    auto const clients = wl_display_get_client_list(display.get());
+    EXPECT_FALSE(wl_list_empty(clients));
+    ASSERT_EQ(wl_event_loop_dispatch(wl_display_get_event_loop(display.get()), 0), 0);
+    EXPECT_TRUE(wl_list_empty(clients));
+
+    char byte{};
+    EXPECT_EQ(recv(peer, &byte, sizeof byte, MSG_DONTWAIT), 0);
+}
+
+TEST(WlClient, accepted_connection_opens_one_session)
+{
+    auto const display = std::unique_ptr<wl_display, decltype(&wl_display_destroy)>{
+        wl_display_create(), &wl_display_destroy};
+    ASSERT_NE(display, nullptr);
+
+    auto const shell = std::make_shared<NiceMock<MockShell>>();
+    auto const authorizer = std::make_shared<NiceMock<MockSessionAuthorizer>>();
+    std::shared_ptr<ms::Session> const session = std::make_shared<mtd::StubSession>();
+    MockFunction<void(std::shared_ptr<ms::Session> const&)> created;
+    MockFunction<void(int)> rejected;
+
+    EXPECT_CALL(*authorizer, connection_is_allowed(_)).WillOnce(Return(true));
+    EXPECT_CALL(*shell, open_session(_, _, _)).WillOnce(Return(session));
+    EXPECT_CALL(created, Call(session));
+    EXPECT_CALL(rejected, Call(_)).Times(0);
+    mf::WlClient::setup_new_client_handler(
+        display.get(), shell, authorizer,
+        [&created](mf::WlClient& client) { created.Call(client.client_session()); },
+        rejected.AsStdFunction());
+
+    int sockets[2];
+    ASSERT_EQ(::socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sockets), 0);
+    mir::Fd const peer{sockets[1]};
+    auto const client = wl_client_create(display.get(), sockets[0]);
+    if (!client)
+        close(sockets[0]);
+    ASSERT_NE(client, nullptr);
+    EXPECT_EQ(fcntl(wl_client_get_fd(client), F_GETFD), FD_CLOEXEC);
+    wl_client_destroy(client);
+}
+
+namespace
+{
+class AuthorizedServerConfiguration : public mtf::StubbedServerConfiguration
+{
+public:
+    auto the_session_authorizer() -> std::shared_ptr<mf::SessionAuthorizer> override { return authorizer; }
+
+    std::shared_ptr<MockSessionAuthorizer> const authorizer = std::make_shared<StrictMock<MockSessionAuthorizer>>();
+};
+
+class WaylandClientSockets : public Test
+{
+public:
+    void SetUp() override
+    {
+        char path[] = "/tmp/mir-connection-XXXXXX";
+        auto const directory = mkdtemp(path);
+        ASSERT_NE(directory, nullptr);
+        runtime_dir = directory;
+        runtime.emplace("XDG_RUNTIME_DIR", runtime_dir.c_str());
+        display.emplace("WAYLAND_DISPLAY", "wayland-test");
+        config = std::make_unique<AuthorizedServerConfiguration>();
+        main_loop = config->the_main_loop();
+        connector = std::static_pointer_cast<mf::WaylandConnector>(config->the_wayland_connector());
+        connector->start();
+    }
+
+    void TearDown() override
+    {
+        if (connector)
+        {
+            connector->stop();
+            connector.reset();
+        }
+
+        if (!runtime_dir.empty())
+            std::filesystem::remove_all(runtime_dir);
+    }
+
+    std::filesystem::path runtime_dir;
+    std::optional<mtf::TemporaryEnvironmentValue> runtime;
+    std::optional<mtf::TemporaryEnvironmentValue> display;
+    std::unique_ptr<AuthorizedServerConfiguration> config;
+    std::shared_ptr<mir::MainLoop> main_loop;
+    std::shared_ptr<mf::WaylandConnector> connector;
+};
+}
+
+TEST_F(WaylandClientSockets, both_overloads_return_close_on_exec_sockets)
+{
+    EXPECT_CALL(*config->authorizer, connection_is_allowed(_)).Times(2).WillRepeatedly(Return(true));
+    auto const calls = std::make_shared<std::atomic<int>>(0);
+    mir::Fd const plain{connector->client_socket_fd()};
+    mir::Fd const with_handler{connector->client_socket_fd(
+        [calls](auto const& session)
+        {
+            EXPECT_NE(session, nullptr);
+            ++*calls;
+        })};
+    EXPECT_EQ(fcntl(plain, F_GETFD), FD_CLOEXEC);
+    EXPECT_EQ(fcntl(with_handler, F_GETFD), FD_CLOEXEC);
+
+    auto checked = std::make_shared<std::promise<std::vector<int>>>();
+    auto result = checked->get_future();
+    connector->run_on_wayland_display(
+        [checked](wl_display* display)
+        {
+            std::vector<int> flags;
+            wl_client* client;
+            wl_client_for_each(client, wl_display_get_client_list(display))
+                flags.push_back(fcntl(wl_client_get_fd(client), F_GETFD));
+            checked->set_value(std::move(flags));
+        });
+    ASSERT_EQ(result.wait_for(5s), std::future_status::ready);
+    EXPECT_THAT(result.get(), ElementsAre(FD_CLOEXEC, FD_CLOEXEC));
+    EXPECT_EQ(calls->load(), 1);
+}
+
+TEST_F(WaylandClientSockets, rejection_releases_the_connection_handler)
+{
+    EXPECT_CALL(*config->authorizer, connection_is_allowed(_)).WillOnce(Return(false));
+    auto capture = std::make_shared<int>(0);
+    std::weak_ptr<int> const weak = capture;
+    mir::Fd const peer{connector->client_socket_fd(
+        [capture](auto const&) { ADD_FAILURE() << "Rejected client called its connection handler"; })};
+    capture.reset();
+    auto checked = std::make_shared<std::promise<void>>();
+    auto done = checked->get_future();
+    connector->run_on_wayland_display([checked](wl_display*) { checked->set_value(); });
+    ASSERT_EQ(done.wait_for(5s), std::future_status::ready);
+    EXPECT_TRUE(weak.expired());
+}
+
+TEST_F(WaylandClientSockets, socket_can_be_transferred_explicitly_across_exec)
+{
+    EXPECT_CALL(*config->authorizer, connection_is_allowed(_)).WillOnce(Return(true));
+    mir::Fd const socket{connector->client_socket_fd()};
+    ASSERT_GT(socket, STDIN_FILENO);
+
+    posix_spawn_file_actions_t actions;
+    ASSERT_EQ(posix_spawn_file_actions_init(&actions), 0);
+    auto const destroy_actions = [](posix_spawn_file_actions_t* actions)
+    {
+        posix_spawn_file_actions_destroy(actions);
+    };
+    auto const cleanup = std::unique_ptr<posix_spawn_file_actions_t, decltype(destroy_actions)>{
+        &actions, destroy_actions};
+    ASSERT_EQ(posix_spawn_file_actions_adddup2(&actions, socket, STDIN_FILENO), 0);
+
+    auto command = std::string{"test -S /proc/self/fd/0 && test ! -S \"/proc/self/fd/"} +
+        std::to_string(socket) + "\"";
+    char shell[] = "/bin/sh";
+    char flag[] = "-c";
+    char* args[]{shell, flag, command.data(), nullptr};
+    pid_t child;
+    ASSERT_EQ(posix_spawn(&child, shell, &actions, nullptr, args, environ), 0);
+    int status{};
+    ASSERT_EQ(waitpid(child, &status, 0), child);
+    ASSERT_TRUE(WIFEXITED(status));
+    EXPECT_EQ(WEXITSTATUS(status), 0);
 }

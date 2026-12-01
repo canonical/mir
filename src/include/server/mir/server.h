@@ -474,12 +474,12 @@ public:
  * @{ */
     using ConnectHandler = std::function<void(std::shared_ptr<scene::Session> const& session)>;
 
-    /// Get a file descriptor that can be used to connect a Wayland client
+    /// Get a close-on-exec file descriptor that can be used to connect a Wayland client
     /// \param connect_handler callback to be invoked when the client connects
     auto open_client_wayland(ConnectHandler const& connect_handler) -> int;
 
-    /// Get a file descriptor that can be used to connect a Wayland client
-    /// It can be passed to another process, or used with wl_display_connect_to_fd()
+    /// Get a close-on-exec file descriptor for wl_display_connect_to_fd() or explicit transfer to another process.
+    /// For inheritance across exec, arrange for the receiving descriptor to be inheritable in the child.
     auto open_wayland_client_socket() -> Fd;
 
     void run_on_wayland_display(std::function<void(wl_display*)> const& functor);

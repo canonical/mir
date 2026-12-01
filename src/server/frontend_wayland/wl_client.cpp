@@ -25,6 +25,9 @@
 
 #include <wayland-server-core.h>
 
+#include <new>
+#include <sys/socket.h>
+
 namespace mf = mir::frontend;
 namespace ms = mir::scene;
 namespace msh = mir::shell;
@@ -71,6 +74,51 @@ struct ClientCtx
 static_assert(
     std::is_standard_layout<ClientCtx>::value,
     "ClientCtx must be standard layout for wl_container_of to be defined behaviour");
+
+struct DeferredClientDestruction
+{
+    wl_listener destroy_listener{};
+    wl_event_source* idle_source{};
+    wl_client* client;
+};
+
+void destroy_rejected_client(wl_client* client)
+{
+    // libwayland returns the client after notifying creation listeners.
+    // Keep it alive for all listeners and until wl_client_create() has returned.
+    auto pending = std::unique_ptr<DeferredClientDestruction>{
+        new (std::nothrow) DeferredClientDestruction{.client = client}};
+    if (pending)
+    {
+        auto const loop = wl_display_get_event_loop(wl_client_get_display(client));
+        pending->idle_source = wl_event_loop_add_idle(
+            loop,
+            [](void* data)
+            {
+                auto const pending = static_cast<DeferredClientDestruction*>(data);
+                pending->idle_source = nullptr;
+                wl_client_destroy(pending->client);
+            },
+            pending.get());
+        if (pending->idle_source)
+        {
+            pending->destroy_listener.notify = [](wl_listener* listener, void*)
+            {
+                DeferredClientDestruction* pending;
+                pending = wl_container_of(listener, pending, destroy_listener);
+                if (pending->idle_source)
+                    wl_event_source_remove(pending->idle_source);
+                delete pending;
+            };
+            wl_client_add_destroy_listener(client, &pending->destroy_listener);
+            pending.release();
+            return;
+        }
+    }
+
+    // An idle source could not be allocated. Let libwayland handle the closed connection.
+    shutdown(wl_client_get_fd(client), SHUT_RDWR);
+}
 
 void cleanup_construction_ctx(wl_listener* listener, void*)
 {
@@ -150,7 +198,7 @@ void mf::WlClient::handle_client_created(wl_listener* listener, void* data)
     if (!construction_context->session_authorizer->connection_is_allowed(creds))
     {
         (*construction_context->client_rejected_callback)(wl_client_get_fd(client));
-        wl_client_destroy(client);
+        destroy_rejected_client(client);
         return;
     }
 
@@ -169,6 +217,11 @@ void mf::WlClient::handle_client_created(wl_listener* listener, void* data)
     client_context->client->owned_self = std::move(shared);
 
     (*construction_context->client_created_callback)(*client_context->client);
+}
+
+auto mf::WlClient::has_session(wl_client* client) -> bool
+{
+    return client && wl_client_get_destroy_listener(client, &handle_client_destroyed);
 }
 
 void mf::WlClient::handle_client_destroyed(wl_listener* listener, void* /*data*/)
