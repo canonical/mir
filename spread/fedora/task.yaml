@@ -46,6 +46,7 @@ execute: |
       --enable-plugin=ccache \
       --plugin-option=ccache:dir=${CCACHE_DIR} \
       --plugin-option=ccache:hashdir=False \
+      --plugin-option=ccache:max_cache_size=10G \
       --plugin-option=ccache:debug=True \
       --plugin-option=ccache:show_stats=True \
       "${RPMBUILD_EXTRA_OPTIONS[@]}" \
