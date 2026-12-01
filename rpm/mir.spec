@@ -10,6 +10,9 @@
 # Use mold
 %bcond mold 0
 
+# Use ccache as a CMake compiler launcher
+%bcond ccache 0
+
 %if %{with clang}
 # Force clang toolchain
 %global toolchain clang
@@ -54,6 +57,9 @@ BuildRequires:  lld
 %endif
 %if %{with mold}
 BuildRequires:  mold
+%endif
+%if %{with ccache}
+BuildRequires:  ccache
 %endif
 BuildRequires:  cmake, ninja-build, diffutils, doxygen, graphviz, lcov, gcovr
 BuildRequires:  /usr/bin/xsltproc
@@ -232,7 +238,27 @@ Mir unit and integration tests.
 
 
 %conf
+%if %{with ccache}
+%if %{with clang}
+export CC=/usr/bin/clang
+export CXX=/usr/bin/clang++
+%else
+export CC=/usr/bin/gcc
+export CXX=/usr/bin/g++
+%endif
+%endif
 %cmake	-GNinja \
+%if %{with ccache}
+%if %{with clang}
+	-DCMAKE_C_COMPILER=/usr/bin/clang \
+	-DCMAKE_CXX_COMPILER=/usr/bin/clang++ \
+%else
+	-DCMAKE_C_COMPILER=/usr/bin/gcc \
+	-DCMAKE_CXX_COMPILER=/usr/bin/g++ \
+%endif
+	-DCMAKE_C_COMPILER_LAUNCHER=ccache \
+	-DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+%endif
 	%{?with_debug:-DCMAKE_BUILD_TYPE=Debug} \
 	%{!?with_debug:-DMIR_FATAL_COMPILE_WARNINGS=OFF} \
 	%{?with_lld:-DMIR_USE_LD=lld} \
