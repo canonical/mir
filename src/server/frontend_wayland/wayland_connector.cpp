@@ -415,8 +415,14 @@ mf::WaylandConnector::WaylandConnector(
             auto socket_path = std::filesystem::path{wayland_display};
             if (socket_path.is_relative())
             {
-                if (auto const runtime_dir = std::getenv("XDG_RUNTIME_DIR"))
-                    socket_path = std::filesystem::path{runtime_dir} / socket_path;
+                auto const runtime_dir = std::getenv("XDG_RUNTIME_DIR");
+                if (!runtime_dir || !*runtime_dir)
+                {
+                    BOOST_THROW_EXCEPTION(std::runtime_error{
+                        "XDG_RUNTIME_DIR is required for a relative Wayland socket path"});
+                }
+
+                socket_path = std::filesystem::path{runtime_dir} / socket_path;
             }
 
             chmod(socket_path.c_str(), S_IRUSR|S_IWUSR| S_IRGRP|S_IWGRP | S_IROTH|S_IWOTH);
