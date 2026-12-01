@@ -1,5 +1,7 @@
 /*
  * Copyright © Canonical Ltd.
+ *
+ * This program is free software: you can redistribute it and/or modify it
  * under the terms of the GNU General Public License version 3,
  * as published by the Free Software Foundation.
  *
@@ -14,6 +16,7 @@
 
 #include "src/server/frontend_wayland/surface_registry.h"
 #include "src/server/frontend_wayland/wl_seat.h"
+#include "src/server/frontend_wayland/wl_seat_listener_list.h"
 #include "src/server/frontend_wayland/wl_surface.h"
 
 #include <mir/executor.h>
@@ -58,13 +61,15 @@ public:
 };
 }
 
-TEST_F(WlSeatListeners, lookup_without_a_client_does_not_dispatch)
+TEST(WlSeatListenerListTest, missing_client_lookup_leaves_the_list_empty)
 {
-    ASSERT_NE(display, nullptr);
-    mf::WlSeat seat{display.get(), mir::immediate_executor, {}, hub, registrar, {}, {}, surfaces, {}, {}};
-    MockFunction<void(mf::WlKeyboard*)> callback;
+    mf::WlSeatListenerList<int> listeners;
+    MockFunction<void(int*)> callback;
     EXPECT_CALL(callback, Call(_)).Times(0);
-    seat.for_each_listener(nullptr, callback.AsStdFunction());
+
+    ASSERT_TRUE(listeners.empty());
+    listeners.for_each(nullptr, callback.AsStdFunction());
+    EXPECT_TRUE(listeners.empty());
 }
 
 TEST_F(WlSeatListeners, focus_notifications_stop_after_removing_the_listener)
