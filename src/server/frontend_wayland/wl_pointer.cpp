@@ -38,7 +38,9 @@
 
 #include <linux/input-event-codes.h>
 #include <boost/throw_exception.hpp>
+#include <algorithm>
 #include <cstring>
+#include <limits>
 
 namespace mf = mir::frontend;
 namespace ms = mir::scene;
@@ -253,22 +255,31 @@ auto mf::WlPointer::axis(
 {
     bool event_sent = false;
 
-    if (axis.value120.as_value() && version_supports_axis_value120())
+    if (version_supports_axis_value120())
     {
-        send_axis_value120_event(wayland_axis, axis.value120.as_value());
-        event_sent = true;
+        auto value120 = axis.value120.as_value();
+        if (value120 == 0 && axis.discrete.as_value() != 0)
+        {
+            // Some event producers supply whole detents without high-resolution data.
+            value120 = static_cast<int32_t>(std::clamp<int64_t>(
+                static_cast<int64_t>(axis.discrete.as_value()) * 120,
+                std::numeric_limits<int32_t>::min(),
+                std::numeric_limits<int32_t>::max()));
+        }
+        if (value120 != 0)
+        {
+            send_axis_value120_event(wayland_axis, value120);
+            event_sent = true;
+        }
     }
-
-    // axis_discrete is deprecated since wl_pointer version 8.
-    // Do not send it to clients that support axis_value120, even when this event has no value120 value.
-    if (axis.discrete.as_value() && version_supports_axis_discrete() && !version_supports_axis_value120())
+    else if (axis.discrete.as_value() && version_supports_axis_discrete())
     {
         send_axis_discrete_event(wayland_axis, axis.discrete.as_value());
         event_sent = true;
     }
 
     // If we sent discrete or value120 scroll events, we're required to also send a non-value120 event on
-    // the same axis, evin if the value is 0 (likely because axis is the event that carries the timestamp)
+    // the same axis, even if the value is 0 (likely because axis is the event that carries the timestamp)
     if (axis.precise.as_value() || event_sent)
     {
         send_axis_event(timestamp_of(event), wayland_axis, axis.precise.as_value());

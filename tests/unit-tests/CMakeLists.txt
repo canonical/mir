@@ -147,7 +147,7 @@ if (MIR_USE_PRECOMPILED_HEADERS)
   )
 endif()
 
-add_dependencies(mir_unit_tests GMock)
+add_dependencies(mir_unit_tests GMock mirplatformgraphicsstub mirplatforminputstub)
 
 set_target_properties(
   mir_unit_tests
@@ -175,6 +175,7 @@ target_link_libraries(
 
   PkgConfig::LIBINPUT
   PkgConfig::WAYLAND_SERVER
+  PkgConfig::WAYLAND_CLIENT
   ${CMAKE_THREAD_LIBS_INIT} # Link in pthread.
 )
 
@@ -226,7 +227,6 @@ target_link_libraries(mir_unit_tests
 if (MIR_ENABLE_RUST)
   target_link_libraries(mir_unit_tests
     mirwayland_rs
-    PkgConfig::WAYLAND_CLIENT
   )
 endif()
 
