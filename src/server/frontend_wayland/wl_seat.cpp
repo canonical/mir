@@ -77,7 +77,7 @@ public:
             listeners.erase(client);
     }
 
-    void for_each(mw::Client* client, std::function<void(T*)> func)
+    void for_each(mw::Client* client, std::function<void(T*)> const& func) const
     {
         auto const client_listeners = listeners.find(client);
         if (client_listeners == listeners.end())
