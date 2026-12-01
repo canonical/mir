@@ -38,6 +38,7 @@
 #include "keyboard_state_tracker.h"
 
 #include <mir/errno_utils.h>
+#include <mir/fd.h>
 #include <mir/main_loop.h>
 #include <mir/thread_name.h>
 #include <mir/log.h>
@@ -46,6 +47,7 @@
 #include <mir/frontend/wayland.h>
 
 #include <filesystem>
+#include <fcntl.h>
 #include <future>
 #include <optional>
 #include <sys/eventfd.h>
@@ -425,7 +427,22 @@ mf::WaylandConnector::WaylandConnector(
                 socket_path = std::filesystem::path{runtime_dir} / socket_path;
             }
 
-            chmod(socket_path.c_str(), S_IRUSR|S_IWUSR| S_IRGRP|S_IWGRP | S_IROTH|S_IWOTH);
+            // Pin the socket inode so a later pathname replacement cannot redirect chmod.
+            mir::Fd const socket{open(socket_path.c_str(), O_PATH | O_NOFOLLOW | O_CLOEXEC)};
+            struct stat info{};
+            if (socket == mir::Fd::invalid || fstat(socket, &info) == -1)
+                BOOST_THROW_EXCEPTION(std::system_error(errno, std::system_category(), socket_path.string()));
+
+            if (!S_ISSOCK(info.st_mode))
+                BOOST_THROW_EXCEPTION(std::system_error(ENOTSOCK, std::system_category(), socket_path.string()));
+
+            auto const pinned_path = "/proc/self/fd/" + std::to_string(socket);
+            constexpr auto mode = S_IRUSR | S_IWUSR | S_IRGRP | S_IWGRP | S_IROTH | S_IWOTH;
+            if (chmod(pinned_path.c_str(), mode) == -1)
+            {
+                BOOST_THROW_EXCEPTION(std::system_error(
+                    errno, std::system_category(), "Failed to make Wayland socket accessible: " + socket_path.string()));
+            }
         }
 
         this->wayland_display = wayland_display;
