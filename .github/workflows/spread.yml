@@ -164,6 +164,9 @@ jobs:
         if [ -f "${CCACHE_DIR}/ccache.debug-results" ]; then
           cat "${CCACHE_DIR}/ccache.debug-results"
         fi
+        if [ -f "${CCACHE_DIR}/ccache.uncacheable-commands" ]; then
+          cat "${CCACHE_DIR}/ccache.uncacheable-commands"
+        fi
 
     - if: ${{ failure() && runner.debug }}
       name: Setup upterm session

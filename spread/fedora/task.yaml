@@ -58,6 +58,17 @@ execute: |
       | sort \
       | uniq -c > "${CCACHE_DIR}/ccache.debug-results"
 
+    find "${CCACHE_DIR}/debug" -name '*.ccache-log' -type f -print0 \
+      | xargs -0 grep -lE 'Result: (called_for_link|called_for_preprocessing|output_to_stdout|preprocessor_error)' \
+      | xargs -r awk '
+          FNR == 1 && NR != 1 { print result, command; command = ""; result = "" }
+          /Command line:/ { sub(/^.*Command line: /, ""); command = $0 }
+          /Result: / { sub(/^.*Result: /, ""); result = $0 }
+          END { print result, command }
+        ' \
+      | sort \
+      | uniq -c > "${CCACHE_DIR}/ccache.uncacheable-commands"
+
     ccache --show-stats --zero-stats > ${CCACHE_DIR}/ccache.stats
 
     if [ "${SPREAD_SYSTEM}" = "${SPREAD_VARIANT/_/-}" ]; then
@@ -113,3 +124,4 @@ execute: |
     fi
 
     cat "${CCACHE_DIR}/ccache.debug-results"
+    cat "${CCACHE_DIR}/ccache.uncacheable-commands"
