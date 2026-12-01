@@ -113,13 +113,6 @@ public:
             return false;
         }
 
-        ~AccessProtector()
-        {
-            if (used)
-            {
-                munmap(addr, len);
-            }
-        }
     private:
         AccessProtector(void* addr, size_t len)
             : addr{addr},
