@@ -298,9 +298,11 @@ void mga::AtomicKMSOutput::reset()
                 conf->plane_capabilities = nullptr;
                 return;
             }
-
-            conf->crtc_props = nullptr;
-            conf->plane_props = nullptr;
+            else
+            {
+                conf->crtc_props = nullptr;
+                conf->plane_props = nullptr;
+            }
         }
         else if (!conf->current_crtc)
         {
@@ -849,10 +851,12 @@ void mga::AtomicKMSOutput::refresh_hardware_state()
             /* The output still owns its CRTC and planes, so keep that state. */
             return;
         }
-
-        conf->connector_props = nullptr;
-        conf->crtc_props = nullptr;
-        conf->plane_props = nullptr;
+        else
+        {
+            conf->connector_props = nullptr;
+            conf->crtc_props = nullptr;
+            conf->plane_props = nullptr;
+        }
     }
 
     conf->current_plane = nullptr;
