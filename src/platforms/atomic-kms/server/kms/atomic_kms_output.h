@@ -18,12 +18,14 @@
 #define MIR_GRAPHICS_GBM_ATOMIC_KMS_ATOMIC_OUTPUT_H_
 
 #include "kms_output.h"
+#include "presentation_state.h"
 #include <mir/graphics/kms/drm_mode_resources.h>
 #include <mir/fd.h>
 #include <mir/synchronised.h>
 
 #include <memory>
 #include <future>
+#include <vector>
 
 namespace mir
 {
@@ -55,7 +57,7 @@ public:
     bool set_crtc(FBHandle const& fb) override;
     bool has_crtc_mismatch() override;
     void clear_crtc() override;
-    bool page_flip(FBHandle const& fb) override;
+    bool page_flip(PresentationState const& state) override;
     bool post_cursor() override;
     void register_refresh_handler(std::function<void()> const& handler) override;
     bool test_presentation(PresentationState const& state) override;
@@ -90,6 +92,7 @@ private:
         std::unique_ptr<kms::ObjectProperties> plane_props;
         std::unique_ptr<kms::ObjectProperties> connector_props;
         std::unique_ptr<kms::ObjectProperties> cursor_props;
+        std::vector<PlaneId> current_overlays;
     };
 
     struct CursorState
@@ -122,6 +125,8 @@ private:
     bool request_cursor_refresh(CursorState& cursor);
     void notify_refresh();
     void add_primary_properties(AtomicUpdate& update, Configuration const& conf, FBHandle const& fb) const;
+    auto try_add_plane_presentation_properties(
+        AtomicUpdate& update, Configuration const& conf, PresentationState const& state) const -> bool;
     void restore_saved_crtc();
 
     mir::Fd const drm_fd_;

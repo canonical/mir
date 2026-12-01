@@ -168,6 +168,7 @@ global:
     mir::Server::override_the_application_not_responding_detector*;
     mir::Server::override_the_clock*;
     mir::Server::override_the_compositor*;
+    mir::Server::override_the_compositor_report*;
     mir::Server::override_the_cursor_images*;
     mir::Server::override_the_display_buffer_compositor_factory*;
     mir::Server::override_the_gl_config*;
@@ -237,6 +238,7 @@ global:
     mir::Server::the_shell_display_layout*;
     mir::Server::the_surface_factory*;
     mir::Server::the_surface_stack*;
+    mir::Server::the_text_input_hub*;
     mir::Server::the_token_authority*;
     mir::Server::the_touch_visualizer*;
     mir::Server::wayland_display*;
