@@ -31,15 +31,17 @@ void mg::DisplayConfigurationObserverMultiplexer::register_interest(
     Executor& executor)
 {
     std::shared_ptr<DisplayConfiguration const> config_to_send;
-    bool send_as_applied = false;
     {
         std::lock_guard lock{mutex};
         ObserverMultiplexer::register_interest(observer, executor);
+        // If configuration_applied is dispatching, skip registration-time
+        // notify: for_each_observer's snapshot will include this observer when
+        // registration happened before the snapshot, and sending initial here
+        // would double-deliver the same config (#5480).
+        if (configuration_applied_in_progress)
+            return;
         if (observer.lock() && current_config)
-        {
             config_to_send = current_config;
-            send_as_applied = configuration_applied_in_progress;
-        }
     }
 
     // Never call observers while holding mutex: an immediate executor can
@@ -48,20 +50,10 @@ void mg::DisplayConfigurationObserverMultiplexer::register_interest(
     if (!shared || !config_to_send)
         return;
 
-    if (send_as_applied)
-    {
-        for_single_observer(
-            *shared,
-            &mg::DisplayConfigurationObserver::configuration_applied,
-            config_to_send);
-    }
-    else
-    {
-        for_single_observer(
-            *shared,
-            &mg::DisplayConfigurationObserver::initial_configuration,
-            config_to_send);
-    }
+    for_single_observer(
+        *shared,
+        &mg::DisplayConfigurationObserver::initial_configuration,
+        config_to_send);
 }
 
 void mg::DisplayConfigurationObserverMultiplexer::register_early_observer(
@@ -69,35 +61,23 @@ void mg::DisplayConfigurationObserverMultiplexer::register_early_observer(
     Executor& executor)
 {
     std::shared_ptr<DisplayConfiguration const> config_to_send;
-    bool send_as_applied = false;
     {
         std::lock_guard lock{mutex};
         ObserverMultiplexer::register_early_observer(observer, executor);
+        if (configuration_applied_in_progress)
+            return;
         if (observer.lock() && current_config)
-        {
             config_to_send = current_config;
-            send_as_applied = configuration_applied_in_progress;
-        }
     }
 
     auto const shared = observer.lock();
     if (!shared || !config_to_send)
         return;
 
-    if (send_as_applied)
-    {
-        for_single_observer(
-            *shared,
-            &mg::DisplayConfigurationObserver::configuration_applied,
-            config_to_send);
-    }
-    else
-    {
-        for_single_observer(
-            *shared,
-            &mg::DisplayConfigurationObserver::initial_configuration,
-            config_to_send);
-    }
+    for_single_observer(
+        *shared,
+        &mg::DisplayConfigurationObserver::initial_configuration,
+        config_to_send);
 }
 
 void mg::DisplayConfigurationObserverMultiplexer::initial_configuration(
