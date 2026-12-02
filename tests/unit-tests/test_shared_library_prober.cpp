@@ -280,10 +280,14 @@ TEST_F(SharedLibraryProber, breaks_equal_soname_version_ties_by_path)
 {
     using namespace testing;
 
-    auto const path_a = temporary_directory + "/liba.so.1";
+    // Create 3 equal-version libs in non-monotonic order so readdir order
+    // cannot accidentally match descending pathname order.
     auto const path_b = temporary_directory + "/libb.so.1";
-    { std::ofstream{path_a}; }
+    auto const path_a = temporary_directory + "/liba.so.1";
+    auto const path_c = temporary_directory + "/libc.so.1";
     { std::ofstream{path_b}; }
+    { std::ofstream{path_a}; }
+    { std::ofstream{path_c}; }
 
     NiceMock<MockSharedLibraryProberReport> report;
     std::vector<std::string> probed;
@@ -297,8 +301,9 @@ TEST_F(SharedLibraryProber, breaks_equal_soname_version_ties_by_path)
     mir::libraries_for_path(temporary_directory.c_str(), report);
 
     // Same numeric version: lexicographically greater pathname first.
-    EXPECT_THAT(probed, ElementsAre("libb.so.1", "liba.so.1"));
+    EXPECT_THAT(probed, ElementsAre("libc.so.1", "libb.so.1", "liba.so.1"));
 
-    unlink(path_a.c_str());
     unlink(path_b.c_str());
+    unlink(path_a.c_str());
+    unlink(path_c.c_str());
 }
