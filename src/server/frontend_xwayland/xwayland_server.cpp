@@ -19,18 +19,22 @@
 #include "xwayland_server.h"
 #include "xwayland_spawner.h"
 #include "wayland_connector.h"
+#include "wl_client.h"
 #include <mir/log.h>
 #include <mir/wayland/client.h>
 
 #include <boost/throw_exception.hpp>
+#include <fcntl.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <cerrno>
 #include <chrono>
 #include <condition_variable>
 #include <cstdlib>
+#include <utility>
 
 namespace mf = mir::frontend;
 namespace md = mir::dispatch;
@@ -127,8 +131,9 @@ auto fork_xwayland_process(
 
 auto connect_xwayland_wl_client(
     std::shared_ptr<mf::WaylandConnector> const& wayland_connector,
-    mir::Fd const& wayland_fd,
+    mf::XWaylandProcessInfo& process,
     float scale) -> wl_client*
+try
 {
     struct CreateClientContext
     {
@@ -141,12 +146,24 @@ auto connect_xwayland_wl_client(
     auto const ctx = std::make_shared<CreateClientContext>();
 
     wayland_connector->run_on_wayland_display(
-        [ctx, wayland_fd, scale](wl_display* display)
+        [ctx, wayland_fd = std::move(process.wayland_fd), scale](wl_display* display)
         {
             {
                 std::lock_guard lock{ctx->mutex};
-                ctx->client = wl_client_create(display, wayland_fd);
-                mw::Client::from(ctx->client).set_output_geometry_scale(scale);
+                auto const fd = fcntl(wayland_fd, F_DUPFD_CLOEXEC, 0);
+                if (fd != -1)
+                {
+                    auto const client = wl_client_create(display, fd);
+                    if (!client)
+                    {
+                        close(fd);
+                    }
+                    else if (mf::WlClient::has_session(client))
+                    {
+                        ctx->client = client;
+                        mw::Client::from(client).set_output_geometry_scale(scale);
+                    }
+                }
                 ctx->ready = true;
             }
             ctx->condition_variable.notify_one();
@@ -166,6 +183,15 @@ auto connect_xwayland_wl_client(
 
     return ctx->client;
 }
+catch (...)
+{
+    // Construction has not completed, so the server destructor will not reap this child.
+    kill(process.pid, SIGKILL);
+    while (waitpid(process.pid, nullptr, 0) == -1 && errno == EINTR)
+    {
+    }
+    throw;
+}
 }
 
 mf::XWaylandServer::XWaylandServer(
@@ -174,7 +200,7 @@ mf::XWaylandServer::XWaylandServer(
     std::string const& xwayland_path,
     float scale)
     : xwayland{fork_xwayland_process(spawner, xwayland_path, scale)},
-      wayland_client{connect_xwayland_wl_client(wayland_connector, xwayland.wayland_fd, scale)},
+      wayland_client{connect_xwayland_wl_client(wayland_connector, xwayland, scale)},
       running{true}
 {
 }

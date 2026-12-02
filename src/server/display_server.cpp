@@ -234,12 +234,17 @@ void mir::DisplayServer::run()
     server.compositor->start();
     server.input_manager->start();
     server.input_dispatcher->start();
-    server.wayland_connector->start();
-    server.xwayland_connector->start();
+    {
+        auto const wayland = try_but_revert_if_unwinding(
+            [&] { server.wayland_connector->start(); },
+            [&] { server.wayland_connector->stop(); });
+        auto const xwayland = on_unwind([&] { server.xwayland_connector->stop(); });
+        server.xwayland_connector->start();
 
-    server.server_status_listener->started();
+        server.server_status_listener->started();
 
-    server.main_loop->run();
+        server.main_loop->run();
+    }
 
     server.xwayland_connector->stop();
     server.wayland_connector->stop();

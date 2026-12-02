@@ -22,11 +22,15 @@
 #include <mir/shell/shell.h>
 #include <mir/scene/session.h>
 #include <mir/fatal.h>
+#include <mir/log.h>
 
 #include <wayland-server-core.h>
 
+#include <exception>
+#include <new>
+#include <sys/socket.h>
+
 namespace mf = mir::frontend;
-namespace ms = mir::scene;
 namespace msh = mir::shell;
 
 namespace
@@ -39,10 +43,12 @@ struct ConstructionCtx
     ConstructionCtx(
         std::shared_ptr<msh::Shell> const& shell,
         std::shared_ptr<mf::SessionAuthorizer> const& session_authorizer,
-        std::function<void(mf::WlClient&)>&& client_created_callback)
+        std::function<void(mf::WlClient&)>&& client_created_callback,
+        std::function<void(int)>&& client_rejected_callback)
         : shell{shell},
           session_authorizer{session_authorizer},
-          client_created_callback{std::make_unique<std::function<void(mf::WlClient&)>>(std::move(client_created_callback))}
+          client_created_callback{std::make_unique<std::function<void(mf::WlClient&)>>(std::move(client_created_callback))},
+          client_rejected_callback{std::make_unique<std::function<void(int)>>(std::move(client_rejected_callback))}
     {
     }
 
@@ -52,6 +58,7 @@ struct ConstructionCtx
     std::shared_ptr<mf::SessionAuthorizer> const session_authorizer;
     /// Needs to be a pointer so std::is_standard_layout passes
     mir::StdLayoutUPtr<std::function<void(mf::WlClient&)>> const client_created_callback;
+    mir::StdLayoutUPtr<std::function<void(int)>> const client_rejected_callback;
 };
 
 static_assert(
@@ -69,6 +76,51 @@ static_assert(
     std::is_standard_layout<ClientCtx>::value,
     "ClientCtx must be standard layout for wl_container_of to be defined behaviour");
 
+struct DeferredClientDestruction
+{
+    wl_listener destroy_listener{};
+    wl_event_source* idle_source{};
+    wl_client* client;
+};
+
+void destroy_rejected_client(wl_client* client)
+{
+    // libwayland returns the client after notifying creation listeners.
+    // Keep it alive for all listeners and until wl_client_create() has returned.
+    auto pending = std::unique_ptr<DeferredClientDestruction>{
+        new (std::nothrow) DeferredClientDestruction{.client = client}};
+    if (pending)
+    {
+        auto const loop = wl_display_get_event_loop(wl_client_get_display(client));
+        pending->idle_source = wl_event_loop_add_idle(
+            loop,
+            [](void* data)
+            {
+                auto const pending = static_cast<DeferredClientDestruction*>(data);
+                pending->idle_source = nullptr;
+                wl_client_destroy(pending->client);
+            },
+            pending.get());
+        if (pending->idle_source)
+        {
+            pending->destroy_listener.notify = [](wl_listener* listener, void*)
+            {
+                DeferredClientDestruction* pending;
+                pending = wl_container_of(listener, pending, destroy_listener);
+                if (pending->idle_source)
+                    wl_event_source_remove(pending->idle_source);
+                delete pending;
+            };
+            wl_client_add_destroy_listener(client, &pending->destroy_listener);
+            pending.release();
+            return;
+        }
+    }
+
+    // An idle source could not be allocated. Let libwayland handle the closed connection.
+    shutdown(wl_client_get_fd(client), SHUT_RDWR);
+}
+
 void cleanup_construction_ctx(wl_listener* listener, void*)
 {
     ConstructionCtx* construction_context;
@@ -81,9 +133,14 @@ void mf::WlClient::setup_new_client_handler(
     wl_display* display,
     std::shared_ptr<shell::Shell> const& shell,
     std::shared_ptr<SessionAuthorizer> const& session_authorizer,
-    std::function<void(WlClient&)>&& client_created_callback)
+    std::function<void(WlClient&)>&& client_created_callback,
+    std::function<void(int)>&& client_rejected_callback)
 {
-    auto context = new ConstructionCtx{shell, session_authorizer, std::move(client_created_callback)};
+    auto context = new ConstructionCtx{
+        shell,
+        session_authorizer,
+        std::move(client_created_callback),
+        std::move(client_rejected_callback)};
 
     context->client_construction_listener.notify = &handle_client_created;
     wl_display_add_client_created_listener(display, &context->client_construction_listener);
@@ -95,7 +152,19 @@ void mf::WlClient::setup_new_client_handler(
 
 mf::WlClient::~WlClient()
 {
-    shell->close_session(session);
+    if (session)
+    {
+        try
+        {
+            shell->close_session(session);
+        }
+        catch (...)
+        {
+            mir::log(
+                mir::logging::Severity::error, MIR_LOG_COMPONENT, std::current_exception(),
+                "Failed to close Wayland client session");
+        }
+    }
     unregister_client(client);
 }
 
@@ -122,11 +191,10 @@ auto mf::WlClient::event_for(uint32_t serial) -> std::optional<std::shared_ptr<M
     return std::nullopt;
 }
 
-mf::WlClient::WlClient(wl_client* client, std::shared_ptr<ms::Session> const& session, msh::Shell* shell)
+mf::WlClient::WlClient(wl_client* client, msh::Shell* shell)
     : shell{shell},
       client{client},
-      display{wl_client_get_display(client)},
-      session{session}
+      display{wl_client_get_display(client)}
 {
 }
 
@@ -137,29 +205,56 @@ void mf::WlClient::handle_client_created(wl_listener* listener, void* data)
     ConstructionCtx* construction_context;
     construction_context = wl_container_of(listener, construction_context, client_construction_listener);
 
-    Fd const client_sock{IntOwnedFd{wl_client_get_fd(client)}};
-    SessionCredentials creds{client_sock};
-    if (!construction_context->session_authorizer->connection_is_allowed(creds))
+    std::shared_ptr<WlClient> accepted;
+    try
     {
-        wl_client_destroy(client);
-        return;
+        Fd const client_sock{IntOwnedFd{wl_client_get_fd(client)}};
+        SessionCredentials creds{client_sock};
+        if (construction_context->session_authorizer->connection_is_allowed(creds))
+        {
+            // Allocate the client and listener before opening a session that needs cleanup.
+            auto shared = std::shared_ptr<WlClient>{
+                new WlClient{client, construction_context->shell.get()}};
+            auto client_context = std::make_unique<ClientCtx>(shared.get(), wl_listener{});
+            shared->session = construction_context->shell->open_session(std::move(creds), client_sock, "");
+            register_client(client, shared);
+
+            client_context->destroy_listener.notify = &handle_client_destroyed;
+            wl_client_add_destroy_listener(client, &client_context->destroy_listener);
+            client_context.release();
+            shared->owned_self = shared;
+            accepted = std::move(shared);
+        }
+    }
+    catch (...)
+    {
+        // Keep exceptions inside the listener so wl_client_create() can return with FD ownership intact.
+        mir::log(
+            mir::logging::Severity::error, MIR_LOG_COMPONENT, std::current_exception(),
+            "Failed to initialize Wayland client");
     }
 
-    auto session = construction_context->shell->open_session(
-        std::move(creds), client_sock, "");
+    if (!accepted)
+        destroy_rejected_client(client);
 
-    // Can't use std::make_shared because WlClient constructor is private
-    auto shared = std::shared_ptr<mf::WlClient>{
-        new mf::WlClient{client, session, construction_context->shell.get()}};
-    register_client(client, shared);
+    try
+    {
+        if (accepted)
+            (*construction_context->client_created_callback)(*accepted);
+        else
+            (*construction_context->client_rejected_callback)(wl_client_get_fd(client));
+    }
+    catch (...)
+    {
+        mir::log(
+            mir::logging::Severity::error, MIR_LOG_COMPONENT, std::current_exception(),
+            "Failed to notify Wayland client creation handler");
+    }
+}
 
-    auto client_context = new ClientCtx{shared.get(), {}};
-    client_context->destroy_listener.notify = &handle_client_destroyed;
-    wl_client_add_destroy_listener(client, &client_context->destroy_listener);
-
-    client_context->client->owned_self = std::move(shared);
-
-    (*construction_context->client_created_callback)(*client_context->client);
+auto mf::WlClient::has_session(wl_client* client) -> bool
+{
+    return client && wl_client_get_destroy_listener(client, &handle_client_destroyed);
 }
 
 void mf::WlClient::handle_client_destroyed(wl_listener* listener, void* /*data*/)
