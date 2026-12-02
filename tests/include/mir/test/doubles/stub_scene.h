@@ -31,9 +31,9 @@ class StubScene : public compositor::Scene
 {
 public:
     auto scene_elements_for(compositor::CompositorID)
-        -> std::pair<compositor::SceneElementSequence, SceneElementState> override
+        -> compositor::SceneElementSequence override
     {
-        return {{}, SceneElementState::Latest};
+        return {};
     }
     void register_compositor(compositor::CompositorID) override
     {

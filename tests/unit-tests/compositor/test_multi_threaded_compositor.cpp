@@ -15,6 +15,7 @@
  */
 
 #include "src/server/compositor/multi_threaded_compositor.h"
+#include "src/server/compositor/default_display_buffer_compositor.h"
 #include "src/server/report/null_report_factory.h"
 
 #include <mir/compositor/display_listener.h>
@@ -37,6 +38,9 @@
 #include <mir/test/doubles/stub_scene_element.h>
 #include <mir/test/doubles/null_display_buffer_compositor_factory.h>
 #include <mir/test/doubles/stub_cursor.h>
+#include <mir/test/doubles/mock_renderer.h>
+#include <mir/test/doubles/stub_output_filter.h>
+#include <mir/graphics/rendering_providers.h>
 
 #include <boost/throw_exception.hpp>
 
@@ -152,12 +156,12 @@ public:
     {
     }
 
-    bool composite(mc::SceneElementSequence&&, mc::CompositionMode) override
+    auto composite(mc::SceneElementSequence&&, mc::CompositionMode) -> std::pair<bool, mc::ContentStatus> override
     {
         mark_render_buffer();
         /* Reduce run-time under valgrind */
         std::this_thread::yield();
-        return true;
+        return {true, mc::ContentStatus::LatestContentComposited};
     }
 
 private:
@@ -269,12 +273,12 @@ public:
     {
     }
 
-    bool composite(mc::SceneElementSequence&&, mc::CompositionMode) override
+    auto composite(mc::SceneElementSequence&&, mc::CompositionMode) -> std::pair<bool, mc::ContentStatus> override
     {
         fake_surface_update();
         /* Reduce run-time under valgrind */
         std::this_thread::yield();
-        return true;
+        return {true, mc::ContentStatus::LatestContentComposited};
     }
 
 private:
@@ -349,9 +353,10 @@ public:
             {
             }
 
-            bool composite(mc::SceneElementSequence&&, mc::CompositionMode mode) override
+            auto composite(mc::SceneElementSequence&&, mc::CompositionMode mode)
+                -> std::pair<bool, mc::ContentStatus> override
             {
-                return owner.record_composite(mode);
+                return {owner.record_composite(mode), mc::ContentStatus::LatestContentComposited};
             }
 
             ModeRecordingDisplayBufferCompositorFactory& owner;
@@ -375,6 +380,27 @@ public:
 private:
     mutable std::mutex mutex;
     std::vector<mc::CompositionMode> modes;
+};
+
+class DefaultDisplayBufferCompositorFactory : public mc::DisplayBufferCompositorFactory
+{
+public:
+    auto create_compositor_for(mg::DisplaySink& sink) -> std::unique_ptr<mc::DisplayBufferCompositor> override
+    {
+        struct FramebufferProvider : mg::RenderingProvider::FramebufferProvider
+        {
+            auto buffer_to_framebuffer(std::shared_ptr<mg::Buffer>) -> std::unique_ptr<mg::Framebuffer> override
+            {
+                return {};
+            }
+        };
+        return std::make_unique<mc::DefaultDisplayBufferCompositor>(
+            sink, std::make_unique<FramebufferProvider>(), renderer,
+            std::make_shared<mtd::StubOutputFilter>(), mr::null_compositor_report());
+    }
+
+    std::shared_ptr<testing::NiceMock<mtd::MockRenderer>> renderer{
+        std::make_shared<testing::NiceMock<mtd::MockRenderer>>()};
 };
 
 class ScriptedDisplaySyncGroup : public mtd::NullDisplaySyncGroup
@@ -634,7 +660,7 @@ TEST(MultiThreadedCompositor, an_occluded_surface_having_newer_buffers_does_not_
     EXPECT_CALL(*scene, add_observer(_))
         .WillOnce([&compositor_observer](auto const& observer) { compositor_observer = observer; });
 
-    auto factory = std::make_shared<RecordingDisplayBufferCompositorFactory>();
+    auto factory = std::make_shared<DefaultDisplayBufferCompositorFactory>();
 
     mc::MultiThreadedCompositor compositor{display, factory, scene, null_display_listener, null_report, stub_cursor, default_delay, true};
 
@@ -649,25 +675,25 @@ TEST(MultiThreadedCompositor, an_occluded_surface_having_newer_buffers_does_not_
      * This should result in the compositor making one, and only one, additional call to `scene->scene_elements_for`.
      */
 
-    compositor.start();
-    ASSERT_TRUE(display->group.wait_for_posts(1, 1s));
-
     auto lower = std::make_shared<mtd::StubRenderable>(
         geom::Rectangle{{0, 0}, {100, 100}});
     auto upper = std::make_shared<mtd::StubRenderable>(
         geom::Rectangle{{0, 0}, {100, 100}});
+    auto const latest = mc::SceneElement::SceneElementState::Latest;
+    auto const pending = mc::SceneElement::SceneElementState::NewerBufferAvailable;
+    ON_CALL(*scene, scene_elements_for(_))
+        .WillByDefault(Return(mc::SceneElementSequence{std::make_shared<mtd::StubSceneElement>(upper, latest)}));
+
+    compositor.start();
+    ASSERT_TRUE(display->group.wait_for_posts(1, 1s));
 
     mc::SceneElementSequence const scene_elements{
-        std::make_shared<mtd::StubSceneElement>(lower),
-        std::make_shared<mtd::StubSceneElement>(upper)};
+        std::make_shared<mtd::StubSceneElement>(lower, pending),
+        std::make_shared<mtd::StubSceneElement>(upper, latest)};
 
-    // The occlusion filter leaves only the upper element relevant, so even though the
-    // scene reports that there is a newer buffer we should not recomposite.
     EXPECT_CALL(*scene, scene_elements_for(_))
         .Times(1)
-        .WillOnce(Return(std::pair{
-            scene_elements,
-            mc::Scene::SceneElementState::NewerBufferAvailable}));
+        .WillOnce(Return(scene_elements));
 
     ASSERT_NE(compositor_observer, nullptr);
     compositor_observer->surfaces_reordered({});
@@ -677,6 +703,39 @@ TEST(MultiThreadedCompositor, an_occluded_surface_having_newer_buffers_does_not_
     EXPECT_EQ(display->group.count_posts(), 2);
 
     compositor.stop();
+}
+
+TEST(MultiThreadedCompositor, visible_surface_with_newer_buffer_triggers_recomposition)
+{
+    using namespace testing;
+    using namespace std::chrono;
+
+    std::shared_ptr<ms::Observer> compositor_observer;
+    auto display = std::make_shared<ScriptedDisplay>();
+    auto scene = std::make_shared<NiceMock<mtd::MockScene>>();
+    EXPECT_CALL(*scene, add_observer(_))
+        .WillOnce([&compositor_observer](auto const& observer) { compositor_observer = observer; });
+
+    auto renderable = std::make_shared<mtd::StubRenderable>(geom::Rectangle{{0, 0}, {100, 100}});
+    auto const latest = mc::SceneElementSequence{std::make_shared<mtd::StubSceneElement>(renderable)};
+    auto const pending = mc::SceneElementSequence{std::make_shared<mtd::StubSceneElement>(
+        renderable, mc::SceneElement::SceneElementState::NewerBufferAvailable)};
+    ON_CALL(*scene, scene_elements_for(_)).WillByDefault(Return(latest));
+
+    auto factory = std::make_shared<DefaultDisplayBufferCompositorFactory>();
+    mc::MultiThreadedCompositor compositor{
+        display, factory, scene, null_display_listener, null_report, stub_cursor, default_delay, true};
+    compositor.start();
+    ASSERT_TRUE(display->group.wait_for_posts(1, 1s));
+
+    EXPECT_CALL(*scene, scene_elements_for(_))
+        .WillOnce(Return(pending))
+        .WillOnce(Return(latest));
+    ASSERT_NE(compositor_observer, nullptr);
+    compositor_observer->surfaces_reordered({});
+    ASSERT_TRUE(display->group.wait_for_posts(3, 1s));
+    compositor.stop();
+    EXPECT_EQ(display->group.count_posts(), 3);
 }
 
 TEST(MultiThreadedCompositor, recommended_sleep_throttles_compositor_loop)
@@ -852,7 +911,7 @@ TEST(MultiThreadedCompositor, double_start_or_stop_ignored)
         .Times(1);
     EXPECT_CALL(*mock_scene, scene_elements_for(_))
         .Times(AtLeast(0))
-        .WillRepeatedly(Return(std::pair{mc::SceneElementSequence{}, mc::Scene::SceneElementState::Latest}));
+        .WillRepeatedly(Return(mc::SceneElementSequence{}));
 
     mc::MultiThreadedCompositor compositor{display, db_compositor_factory, mock_scene, null_display_listener, mock_report, stub_cursor, default_delay, true};
 

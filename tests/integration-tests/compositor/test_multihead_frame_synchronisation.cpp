@@ -157,17 +157,21 @@ public:
             RecordingCompositor(CompositionRecord& record, geom::Rectangle view_area)
                 : record{record}, view_area{view_area} {}
 
-            bool composite(mc::SceneElementSequence&& elements, mc::CompositionMode) override
+            auto composite(mc::SceneElementSequence&& elements, mc::CompositionMode)
+                -> std::pair<bool, mc::ContentStatus> override
             {
                 auto [occluded, visible] = mc::split_occluded_and_visible(std::move(elements), view_area);
+                auto content_status = mc::ContentStatus::LatestContentComposited;
                 for (auto const& element : occluded)
                     element->occluded();
                 for (auto const& element : visible)
                 {
+                    if (element->state() == mc::SceneElement::SceneElementState::NewerBufferAvailable)
+                        content_status = mc::ContentStatus::HasPendingContent;
                     element->rendered();
                     record.composited(element->renderable()->buffer()->id());
                 }
-                return true;
+                return {true, content_status};
             }
 
             CompositionRecord& record;

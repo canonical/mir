@@ -59,6 +59,11 @@ public:
         return renderable_;
     }
 
+    auto state() const -> SceneElementState override
+    {
+        return SceneElementState::Latest;
+    }
+
     void rendered() override
     {
     }
@@ -111,11 +116,10 @@ ms::SurfaceStack::~SurfaceStack() noexcept(true)
     }
 }
 
-auto ms::SurfaceStack::scene_elements_for(mc::CompositorID id) -> std::pair<mc::SceneElementSequence, SceneElementState>
+auto ms::SurfaceStack::scene_elements_for(mc::CompositorID id) -> mc::SceneElementSequence
 {
     RecursiveReadLock lg(guard);
 
-    auto scene_state = SceneElementState::Latest;
     mc::SceneElementSequence elements;
     for (auto const& layer : surface_layers)
     {
@@ -124,6 +128,9 @@ auto ms::SurfaceStack::scene_elements_for(mc::CompositorID id) -> std::pair<mc::
             if (surface_can_be_shown(surface) && surface->visible())
             {
                 auto [renderables, surface_state ] = surface->generate_renderables(id);
+                auto const state = surface_state == Surface::RenderableState::Latest ?
+                    mc::SceneElement::SceneElementState::Latest :
+                    mc::SceneElement::SceneElementState::NewerBufferAvailable;
                 for (auto& renderable : renderables)
                 {
                     elements.emplace_back(
@@ -131,12 +138,8 @@ auto ms::SurfaceStack::scene_elements_for(mc::CompositorID id) -> std::pair<mc::
                             surface->name(),
                             renderable,
                             rendering_trackers[surface.get()],
-                            id));
-                }
-
-                if (surface_state != Surface::RenderableState::Latest)
-                {
-                    scene_state = SceneElementState::NewerBufferAvailable;
+                            id,
+                            state));
                 }
             }
         }
@@ -145,7 +148,7 @@ auto ms::SurfaceStack::scene_elements_for(mc::CompositorID id) -> std::pair<mc::
     {
         elements.emplace_back(std::make_shared<OverlaySceneElement>(renderable));
     }
-    return {elements, scene_state};
+    return elements;
 }
 
 void ms::SurfaceStack::register_compositor(mc::CompositorID cid)

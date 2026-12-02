@@ -33,12 +33,11 @@ public:
     MockScene()
     {
         ON_CALL(*this, scene_elements_for(testing::_))
-            .WillByDefault(testing::Return(std::pair<compositor::SceneElementSequence, SceneElementState>{
-                {}, SceneElementState::Latest}));
+            .WillByDefault(testing::Return(compositor::SceneElementSequence{}));
     }
 
     MOCK_METHOD(
-        (std::pair<compositor::SceneElementSequence, SceneElementState>),
+        compositor::SceneElementSequence,
         scene_elements_for,
         (compositor::CompositorID),
         (override));

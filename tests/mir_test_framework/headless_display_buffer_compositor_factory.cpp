@@ -69,7 +69,8 @@ mtf::HeadlessDisplayBufferCompositorFactory::create_compositor_for(mg::DisplaySi
 
         mg::RenderableList filter(
             mc::SceneElementSequence& elements,
-            geom::Rectangle const& display_area)
+            geom::Rectangle const& display_area,
+            mc::ContentStatus& content_status)
         {
             mg::RenderableList renderables;
             for (auto it = elements.rbegin(); it != elements.rend(); it++)
@@ -86,6 +87,8 @@ mtf::HeadlessDisplayBufferCompositorFactory::create_compositor_for(mg::DisplaySi
                 }
                 else
                 {
+                    if ((*it)->state() == mc::SceneElement::SceneElementState::NewerBufferAvailable)
+                        content_status = mc::ContentStatus::HasPendingContent;
                     (*it)->rendered();
                     renderables.push_back((*it)->renderable());
                 }
@@ -94,11 +97,12 @@ mtf::HeadlessDisplayBufferCompositorFactory::create_compositor_for(mg::DisplaySi
             return renderables;
         }
 
-        bool composite(
+        auto composite(
             mir::compositor::SceneElementSequence&& seq,
-            mir::compositor::CompositionMode) override
+            mir::compositor::CompositionMode) -> std::pair<bool, mc::ContentStatus> override
         {
-            auto renderlist = filter(seq, display_sink.view_area());
+            auto content_status = mc::ContentStatus::LatestContentComposited;
+            auto renderlist = filter(seq, display_sink.view_area(), content_status);
 
             // TODO: Might need to attempt to overlay in order to test those codepaths?
 
@@ -116,7 +120,7 @@ mtf::HeadlessDisplayBufferCompositorFactory::create_compositor_for(mg::DisplaySi
             }
 
             output->commit();
-            return true;
+            return {true, content_status};
         }
         mg::DisplaySink& display_sink;
         std::unique_ptr<mg::gl::OutputSurface> const output;

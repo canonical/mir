@@ -67,6 +67,11 @@ public:
         return renderable_;
     }
 
+    auto state() const -> SceneElementState override
+    {
+        return SceneElementState::Latest;
+    }
+
     void rendered() override
     {
     }
@@ -166,7 +171,7 @@ public:
              */
             for (auto const& [_, compositor] : compositors)
             {
-                auto elements = scene->scene_elements_for(compositor.get()).first;
+                auto elements = scene->scene_elements_for(compositor.get());
                 for (auto const& element : elements)
                 {
                     // We need to actually access the buffer in order for it to be marked in use.
@@ -191,18 +196,19 @@ public:
                     for (auto& tuple : compositors)
                     {
                         auto& compositor = std::get<1>(tuple);
-                        auto [scene_elements, state] = scene->scene_elements_for(compositor.get());
+                        auto scene_elements = scene->scene_elements_for(compositor.get());
                         if (cursor->needs_compositing())
                         {
                             if (auto const cursor_renderable = cursor->renderable())
                                 scene_elements.push_back(std::make_shared<CursorSceneElement>(cursor_renderable));
                         }
 
-                        if (compositor->composite(std::move(scene_elements), mode))
+                        auto const [composited, content_status] = compositor->composite(std::move(scene_elements), mode);
+                        if (composited)
                             needs_post = true;
 
                         // If this compositor did not latch all the most recent buffers, schedule another pass
-                        if (state != mc::Scene::SceneElementState::Latest)
+                        if (content_status == mc::ContentStatus::HasPendingContent)
                             wakeup.raise();
                     }
 

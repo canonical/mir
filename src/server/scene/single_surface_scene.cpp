@@ -37,8 +37,7 @@ public:
     SingleSurfaceScene(std::weak_ptr<Surface> const& surface);
 
     // From Scene
-    auto scene_elements_for(mc::CompositorID id)
-        -> std::pair<mc::SceneElementSequence, mc::Scene::SceneElementState> override;
+    auto scene_elements_for(mc::CompositorID id) -> mc::SceneElementSequence override;
     void register_compositor(mc::CompositorID id) override;
     void unregister_compositor(mc::CompositorID id) override;
 
@@ -65,18 +64,17 @@ ms::SingleSurfaceScene::SingleSurfaceScene(
 {
 }
 
-auto ms::SingleSurfaceScene::scene_elements_for(mc::CompositorID id)
-    -> std::pair<mc::SceneElementSequence, mc::Scene::SceneElementState>
+auto ms::SingleSurfaceScene::scene_elements_for(mc::CompositorID id) -> mc::SceneElementSequence
 {
     RecursiveReadLock lg(guard);
 
-    auto state = mc::Scene::SceneElementState::Latest;
     mc::SceneElementSequence elements;
     if (auto const locked = surface.lock())
     {
         auto [renderables, renderable_state] = locked->generate_renderables(id);
-        state = renderable_state == ms::Surface::RenderableState::Latest ?
-            mc::Scene::SceneElementState::Latest : mc::Scene::SceneElementState::NewerBufferAvailable;
+        auto const state = renderable_state == ms::Surface::RenderableState::Latest ?
+            mc::SceneElement::SceneElementState::Latest :
+            mc::SceneElement::SceneElementState::NewerBufferAvailable;
         for (auto& renderable : renderables)
         {
             elements.emplace_back(
@@ -84,10 +82,11 @@ auto ms::SingleSurfaceScene::scene_elements_for(mc::CompositorID id)
                     locked->name(),
                     renderable,
                     rendering_tracker,
-                    id));
+                    id,
+                    state));
         }
     }
-    return {elements, state};
+    return elements;
 }
 
 void ms::SingleSurfaceScene::register_compositor(mc::CompositorID id)
