@@ -120,7 +120,7 @@ public:
     DisplaySink(
         mir::Fd drm_fd,
         std::shared_ptr<struct gbm_device> gbm,
-        BypassOption bypass_options,
+        BypassOption bypass_option,
         PlanePromotion plane_promotion,
         std::shared_ptr<DisplayReport> const& listener,
         std::shared_ptr<KMSOutput> output,
@@ -167,6 +167,7 @@ private:
 
     std::shared_ptr<KMSOutput> const output;
 
+    BypassOption const bypass_option;
     PlanePromotion const plane_promotion;
 
     std::shared_ptr<DmaBufDisplayAllocator> bypass_allocator;

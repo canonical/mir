@@ -37,6 +37,8 @@ exhaustion ([`atomic_update.cpp`](../server/kms/atomic_update.cpp)).
 
 ## GBM buffers
 
+- `--bypass` enables direct client-buffer scanout and overlay-plane promotion. It defaults to
+  false. The sink queues compositor-rendered framebuffers independently of this option.
 - GBM surface creation retries without flags when the flagged creation fails (NVIDIA before 575)
   ([`gbm_display_allocator.cpp`](../server/gbm_display_allocator.cpp)).
 - `GBMBoFramebuffer` caches the DRM FB id in `gbm_bo` user data. `DmaBufDisplayAllocator` caps at
