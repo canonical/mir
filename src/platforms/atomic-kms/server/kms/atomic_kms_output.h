@@ -95,8 +95,9 @@ private:
     void add_primary_properties(AtomicUpdate& update, Configuration const& conf, FBHandle const& fb) const;
     auto try_add_plane_presentation_properties(
         AtomicUpdate& update, Configuration const& conf, PresentationState const& state) const -> bool;
+    /// Returns 0 on success, or a negative errno from the overlay property query or the atomic commit.
     auto commit_disabling_overlays(AtomicUpdate& update, Configuration& conf) -> int;
-    void retire_overlays_without_crtc(Configuration& conf);
+    auto try_retire_overlays(Configuration& conf) -> bool;
     void restore_saved_crtc();
 
     mir::Fd const drm_fd_;
