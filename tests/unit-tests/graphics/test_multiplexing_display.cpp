@@ -321,6 +321,44 @@ TEST(MultiplexingDisplay, dispatches_configure_to_associated_platform)
     display.configure(*conf);
 }
 
+TEST(MultiplexingDisplay, configure_rolls_back_earlier_displays_when_a_later_configure_throws)
+{
+    using namespace testing;
+    DisplayConfigurationOutputGenerator gen;
+    mg::DisplayConfigurationCardId const card1{7}, card2{11};
+
+    auto d1 = std::make_unique<NiceMock<mtd::MockDisplay>>();
+    auto d2 = std::make_unique<NiceMock<mtd::MockDisplay>>();
+
+    auto d1_conf = std::make_unique<mtd::StubDisplayConfig>(
+        std::vector<mg::DisplayConfigurationOutput>{
+            gen.generate_output(card1)});
+    auto d2_conf = std::make_unique<mtd::StubDisplayConfig>(
+        std::vector<mg::DisplayConfigurationOutput>{
+            gen.generate_output(card2)});
+
+    ON_CALL(*d1, configuration())
+        .WillByDefault([&d1_conf]() { return d1_conf->clone(); });
+    ON_CALL(*d2, configuration())
+        .WillByDefault([&d2_conf]() { return d2_conf->clone(); });
+
+    InSequence seq;
+    EXPECT_CALL(*d1, configure(_)).Times(1);  // apply new config
+    EXPECT_CALL(*d2, configure(_))
+        .WillOnce(Throw(std::runtime_error{"configure failed"}));
+    EXPECT_CALL(*d1, configure(_)).Times(1);  // rollback
+
+    std::vector<std::unique_ptr<mg::Display>> displays;
+    displays.push_back(std::move(d1));
+    displays.push_back(std::move(d2));
+
+    mtd::NullDisplayConfigurationPolicy policy;
+    mg::MultiplexingDisplay display{std::move(displays), policy};
+    auto conf = display.configuration();
+
+    EXPECT_THROW(display.configure(*conf), std::runtime_error);
+}
+
 MATCHER_P(IsConfigurationOfCard, cardid, "")
 {
     bool matches{true};
