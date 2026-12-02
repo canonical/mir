@@ -24,6 +24,8 @@
 #include <cmath>
 #include <cstring>
 
+static_assert(sizeof(uint32_t) == MIR_BYTES_PER_PIXEL(mir_pixel_format_argb_8888));
+
 mir::graphics::ARGB8Buffer mir::graphics::scale_cursor_image(
     mir::graphics::CursorImage const& cursor_image, float new_scale)
 {
