@@ -39,6 +39,7 @@
 #include <memory>
 #include <mutex>
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <future>
 #include <thread>
@@ -634,7 +635,7 @@ TEST_F(TestCursorController, cursor_image_change_is_not_shown_while_hidden)
     controller.cursor_moved_to(1.0f, 1.0f);
 }
 
-TEST_F(TestCursorController, cursor_image_update_is_serialized_with_hiding)
+TEST_F(TestCursorController, cursor_stays_hidden_when_hidden_during_image_update)
 {
     StubScene targets{};
     TestController controller{targets, cursor, default_cursor_image, cursor_observer};
@@ -643,43 +644,56 @@ TEST_F(TestCursorController, cursor_image_update_is_serialized_with_hiding)
     std::promise<void> show_started;
     std::promise<void> release_show;
     auto release_show_future = release_show.get_future().share();
-    std::promise<void> hide_called;
-    auto hide_called_future = hide_called.get_future();
+    std::atomic<bool> shown{true};
+    std::once_flag first_show;
 
-    EXPECT_CALL(cursor, show(_)).WillOnce([&](auto const&)
+    EXPECT_CALL(cursor, show(_)).WillRepeatedly([&](auto const&)
         {
-            show_started.set_value();
-            release_show_future.wait();
+            std::call_once(first_show, [&]
+                {
+                    show_started.set_value();
+                    release_show_future.wait();
+                });
+            shown = true;
         });
-    EXPECT_CALL(cursor, hide()).Times(1).WillOnce([&]
-        {
-            hide_called.set_value();
-        });
+    EXPECT_CALL(cursor, hide()).WillRepeatedly([&] { shown = false; });
 
     std::thread image_update{[&] { controller.image_set_to(image); }};
-    auto const show_status = show_started.get_future().wait_for(std::chrono::seconds{1});
-    if (show_status != std::future_status::ready)
+    if (show_started.get_future().wait_for(std::chrono::seconds{1}) != std::future_status::ready)
     {
         release_show.set_value();
         image_update.join();
         FAIL() << "Cursor image update did not attempt to show the cursor";
-        return;
     }
 
-    std::promise<void> hide_started;
-    std::thread hide_cursor{[&]
-        {
-            hide_started.set_value();
-            controller.set_hidden(true);
-        }};
-    hide_started.get_future().wait();
-    auto const hide_status = hide_called_future.wait_for(std::chrono::seconds{1});
+    controller.set_hidden(true);
 
     release_show.set_value();
     image_update.join();
-    hide_cursor.join();
 
-    EXPECT_EQ(hide_status, std::future_status::timeout);
+    EXPECT_FALSE(shown);
+}
+
+// The software cursor emits scene_changed() from show() and hide(), which re-enters the controller
+TEST_F(TestCursorController, cursor_may_reenter_controller_from_show_and_hide)
+{
+    StubScene targets{};
+    TestController controller{targets, cursor, default_cursor_image, cursor_observer};
+    auto image = std::make_shared<NamedCursorImage>(cursor_name_1);
+
+    ON_CALL(cursor, show(_)).WillByDefault([&](auto const&) { controller.update_cursor_image(); });
+    ON_CALL(cursor, hide()).WillByDefault([&] { controller.update_cursor_image(); });
+
+    auto done = std::async(std::launch::async, [&]
+        {
+            controller.image_set_to(image);
+            controller.set_hidden(true);
+            controller.set_hidden(false);
+            controller.pointer_unusable();
+            controller.pointer_usable();
+        });
+
+    ASSERT_EQ(done.wait_for(std::chrono::seconds{5}), std::future_status::ready) << "Deadlock re-entering controller";
 }
 
 TEST_F(TestCursorController, first_pointing_device_shows_a_previously_hidden_cursor)

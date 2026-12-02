@@ -20,7 +20,6 @@
 #include <mir/input/cursor_observer.h>
 #include <mir/frontend/drag_icon_controller.h>
 #include <mir/geometry/point.h>
-#include <mir/synchronised.h>
 
 #include <memory>
 #include <mutex>
@@ -112,12 +111,15 @@ private:
     std::mutex cursor_state_guard;
     geometry::Point cursor_location;
     std::shared_ptr<graphics::CursorImage> current_cursor;
+    Visibility visibility;
     std::weak_ptr<scene::Surface> drag_icon;
 
-    mir::Synchronised<Visibility> visibility;
+    // Serializes visibility changes so that cursor_observer sees them in order. Must not be taken
+    // when updating the cursor image: graphics::Cursor::show() may call update_cursor_image().
     std::mutex visibility_change_guard;
 
     void update_visibility(VisibilityChange change);
+    void apply_to_cursor(bool visible, std::shared_ptr<graphics::CursorImage> image);
     auto update_cursor_image_locked(std::unique_lock<std::mutex>&)
         -> std::optional<std::shared_ptr<graphics::CursorImage>>;
     auto set_cursor_image_locked(
