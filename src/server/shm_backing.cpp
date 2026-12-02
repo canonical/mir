@@ -96,9 +96,9 @@ public:
              * come from `mmap`) and `get_range` has validated that the start + len
              * is within the backing mapping.
              */
-            auto const start = reinterpret_cast<uintptr_t>(addr);
+            auto const start = reinterpret_cast<uintptr_t>(addr);               // TICS !cppcoreguidelines-pro-type-reinterpret-cast - We're doing pointer arithmetic, there is no alternative
             auto const aligned_start = start - start % page_size;
-            auto* const aligned_addr = reinterpret_cast<void*>(aligned_start);
+            auto* const aligned_addr = reinterpret_cast<void*>(aligned_start);  // TICS !cppcoreguidelines-pro-type-reinterpret-cast - We're doing pointer arithmetic, there is no alternative
 
             // Replace the existing mapping with a fallback
             if (mmap(
