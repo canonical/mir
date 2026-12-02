@@ -71,6 +71,7 @@ jobs:
         - spread-task: lxd:alpine-edge:...:amd64
           cacheSize: 0.6G
 
+    name: ${{ format('BuildAndTest ({0})', matrix.spread-task) }}
     runs-on: ${{ contains(matrix.spread-task, 'arm64') && 'ubuntu-26.04-arm' || 'ubuntu-26.04' }}
 
     permissions:
