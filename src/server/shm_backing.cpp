@@ -91,8 +91,10 @@ public:
              * This may also zero out some of an earlier buffer with the same backing,
              * but that's fine because this is a fatal client error anyway.
              *
-             * This *cannot* zero-out unrelated buffers because the base address
-             * of a mapping will always be page-aligned.
+             * This fallback mapping will always be a subrange of the full backing, as
+             * the backing is guaranteed to begin on a page-aligned address (as it's
+             * come from `mmap`) and `get_range` has validated that the start + len
+             * is within the backing mapping.
              */
             auto const start = reinterpret_cast<uintptr_t>(addr);
             auto const aligned_start = start - start % page_size;
