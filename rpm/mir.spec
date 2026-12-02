@@ -27,7 +27,7 @@
 %global miral_sover 8
 %global mircommon_sover 14
 %global mircore_sover 3
-%global miroil_sover 10
+%global miroil_sover 11
 %global mirplatform_sover 37
 %global mirserver_sover 71
 %global mirwayland_sover 7
