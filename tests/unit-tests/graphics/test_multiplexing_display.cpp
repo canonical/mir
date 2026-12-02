@@ -329,6 +329,8 @@ TEST(MultiplexingDisplay, configure_rolls_back_earlier_displays_when_a_later_con
 
     auto d1 = std::make_unique<NiceMock<mtd::MockDisplay>>();
     auto d2 = std::make_unique<NiceMock<mtd::MockDisplay>>();
+    auto* const d1_ptr = d1.get();
+    auto* const d2_ptr = d2.get();
 
     auto d1_conf = std::make_unique<mtd::StubDisplayConfig>(
         std::vector<mg::DisplayConfigurationOutput>{
@@ -342,12 +344,6 @@ TEST(MultiplexingDisplay, configure_rolls_back_earlier_displays_when_a_later_con
     ON_CALL(*d2, configuration())
         .WillByDefault([&d2_conf]() { return d2_conf->clone(); });
 
-    InSequence seq;
-    EXPECT_CALL(*d1, configure(_)).Times(1);  // apply new config
-    EXPECT_CALL(*d2, configure(_))
-        .WillOnce(Throw(std::runtime_error{"configure failed"}));
-    EXPECT_CALL(*d1, configure(_)).Times(1);  // rollback
-
     std::vector<std::unique_ptr<mg::Display>> displays;
     displays.push_back(std::move(d1));
     displays.push_back(std::move(d2));
@@ -355,6 +351,21 @@ TEST(MultiplexingDisplay, configure_rolls_back_earlier_displays_when_a_later_con
     mtd::NullDisplayConfigurationPolicy policy;
     mg::MultiplexingDisplay display{std::move(displays), policy};
     auto conf = display.configuration();
+
+    // Constructor already configures successfully; reset expectations for the
+    // failure + rollback path under test.
+    Mock::VerifyAndClearExpectations(d1_ptr);
+    Mock::VerifyAndClearExpectations(d2_ptr);
+    ON_CALL(*d1_ptr, configuration())
+        .WillByDefault([&d1_conf]() { return d1_conf->clone(); });
+    ON_CALL(*d2_ptr, configuration())
+        .WillByDefault([&d2_conf]() { return d2_conf->clone(); });
+
+    InSequence seq;
+    EXPECT_CALL(*d1_ptr, configure(_)).Times(1);  // apply new config
+    EXPECT_CALL(*d2_ptr, configure(_))
+        .WillOnce(Throw(std::runtime_error{"configure failed"}));
+    EXPECT_CALL(*d1_ptr, configure(_)).Times(1);  // rollback
 
     EXPECT_THROW(display.configure(*conf), std::runtime_error);
 }
