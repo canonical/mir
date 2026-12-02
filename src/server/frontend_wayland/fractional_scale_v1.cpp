@@ -20,6 +20,7 @@
 #include <mir/wayland/protocol_error.h>
 #include "wl_surface.h"
 
+#include <cmath>
 #include <memory>
 
 namespace mir
@@ -120,6 +121,6 @@ void mf::FractionalScaleV1::recompute_scale()
     if (max_element != surface_outputs.end())
     {
         auto const preferred_scale = max_element->second;
-        send_preferred_scale_event(120 * preferred_scale);
+        send_preferred_scale_event(static_cast<uint32_t>(std::lround(120.0f * preferred_scale)));
     }
 }
