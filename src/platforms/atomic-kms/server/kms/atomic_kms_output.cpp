@@ -237,10 +237,10 @@ mga::AtomicKMSOutput::AtomicKMSOutput(
           .crtc_props = nullptr,
           .plane_props = nullptr,
           .connector_props = nullptr,
-          .current_overlays = {}
+          .current_overlays = {},
+          .using_saved_crtc = true
       }},
-      saved_crtc(),
-      using_saved_crtc{true}
+      saved_crtc()
 {
     reset();
 
@@ -401,7 +401,7 @@ bool mga::AtomicKMSOutput::set_crtc(FBHandle const& fb)
     // We might have performed a modeset; update our view of the hardware state accordingly!
     conf->current_crtc = mgk::get_crtc(drm_fd_, conf->current_crtc->crtc_id);
 
-    using_saved_crtc = false;
+    conf->using_saved_crtc = false;
     return true;
 }
 
@@ -526,7 +526,7 @@ bool mga::AtomicKMSOutput::page_flip(PresentationState const& state)
 
     conf->current_overlays = std::ranges::to<std::vector>(state.client_planes());
 
-    using_saved_crtc = false;
+    conf->using_saved_crtc = false;
     return true;
 }
 
@@ -796,7 +796,7 @@ void mga::AtomicKMSOutput::add_primary_properties(
 void mga::AtomicKMSOutput::restore_saved_crtc()
 {
     auto conf = configuration.lock();
-    if (using_saved_crtc)
+    if (conf->using_saved_crtc)
         return;
     /* This can run on shutdown or unplug without a prior clear_crtc().
      * drmModeSetCrtc() only touches the primary plane, hence we try to disable any overlays first,
@@ -810,7 +810,7 @@ void mga::AtomicKMSOutput::restore_saved_crtc()
     drmModeSetCrtc(drm_fd_, saved_crtc.crtc_id, saved_crtc.buffer_id,
                    saved_crtc.x, saved_crtc.y,
                    &conf->connector->connector_id, 1, &saved_crtc.mode);
-    using_saved_crtc = true;
+    conf->using_saved_crtc = true;
 }
 
 void mga::AtomicKMSOutput::set_power_mode(MirPowerMode mode)

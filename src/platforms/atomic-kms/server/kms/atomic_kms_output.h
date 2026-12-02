@@ -89,6 +89,7 @@ private:
         std::unique_ptr<kms::ObjectProperties> connector_props;
         // Holds each enabled overlay's framebuffer until a commit disables the overlay
         std::vector<ClientPlaneAssignment> current_overlays;
+        bool using_saved_crtc;
     };
 
     bool ensure_crtc(Configuration& to_update);
@@ -106,7 +107,6 @@ private:
 
     mir::Synchronised<Configuration> configuration;
     drmModeCrtc saved_crtc;
-    bool using_saved_crtc;
     std::atomic<bool> cursor_image_set{false};
 };
 
