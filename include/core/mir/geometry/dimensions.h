@@ -334,8 +334,6 @@ inline constexpr generic::DeltaY<T> as_delta(generic::Height<T> const& h)
 { return generic::DeltaY<T>{h.as_value()}; }
 
 /// The area of `size`, that is, width × height.
-///
-/// Precondition: both dimensions must be non-negative.
 template<typename T>
 inline constexpr auto area(generic::Size<T> const& size)
 {
