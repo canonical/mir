@@ -167,7 +167,11 @@ jobs:
     - name: Ensure ccache size
       run: |
         # a full build yielded at most 650M cache
-        echo "max_size = 800M" > "${CCACHE_DIR}/ccache.conf"
+        cat > "${CCACHE_DIR}/ccache.conf" <<EOF
+        max_size = 800M
+        compression = true
+        compression_level = 9
+        EOF
 
     - name: Create release tarball
       run: tools/make_release_tarball --skip-checks
