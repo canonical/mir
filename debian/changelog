@@ -10,7 +10,7 @@ mir (2.32.0) UNRELEASED; urgency=medium
       - miral ABI unchanged at 8
       - mircommon ABI unchanged at 14
       - mircore ABI unchanged at 3
-      - miroil ABI unchanged at 10
+      - miroil ABI bumped to 11
       - mirplatform ABI bumped to 37
       - mirserver ABI  bumped to 71
       - mirwayland ABI unchanged at 7
