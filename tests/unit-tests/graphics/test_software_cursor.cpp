@@ -444,3 +444,20 @@ TEST_F(SoftwareCursor, does_need_compositing_when_shown)
     cursor.show(stub_cursor_image);
     EXPECT_THAT(cursor.needs_compositing(), Eq(true));
 }
+
+TEST_F(SoftwareCursor, scale_does_not_unhide_hidden_cursor)
+{
+    using namespace testing;
+    cursor.show(stub_cursor_image);
+    cursor.hide();
+    cursor.scale(2.0f);
+    EXPECT_THAT(cursor.renderable(), IsNull());
+    EXPECT_THAT(cursor.needs_compositing(), Eq(false));
+}
+
+TEST_F(SoftwareCursor, scale_before_show_does_not_crash)
+{
+    using namespace testing;
+    EXPECT_NO_THROW(cursor.scale(2.0f));
+    EXPECT_THAT(cursor.renderable(), IsNull());
+}
