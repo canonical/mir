@@ -19,13 +19,15 @@
 
 #include <mir/graphics/display_configuration.h>
 
+#include <compare>
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <vector>
 
 struct wl_client;
 struct wl_resource;
-namespace mir::wayland { class Client; }
+namespace mir::wayland { class Client; class Resource; }
 
 namespace mir
 {
@@ -36,6 +38,22 @@ class Surface;
 }
 namespace frontend
 {
+
+/// Identifies a Wayland protocol object within its client
+struct WlObjectId
+{
+    constexpr auto as_uint32_t() const noexcept -> uint32_t { return value; }
+
+    WlObjectId() noexcept : value{} {}
+    explicit WlObjectId(wayland::Resource const& obj) noexcept;
+    WlObjectId(WlObjectId const& that) noexcept = default;
+    WlObjectId& operator=(WlObjectId const& that) noexcept = default;
+
+    auto operator<=>(WlObjectId const& rhs) const = default;
+
+protected:
+    uint32_t value;
+};
 
 /// Utility function to recover the session associated with a wl_client
 auto get_session(wl_client const* client) -> std::shared_ptr<scene::Session>;
