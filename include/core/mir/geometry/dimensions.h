@@ -341,7 +341,7 @@ inline constexpr auto area(generic::Size<T> const& size)
 {
     if constexpr (std::is_integral_v<T>)
         return generic::Area<std::uint64_t>{
-            static_cast<std::uint64_t>(size.width.as_value()) * static_cast<std::uint64_t>(size.height.as_value())};
+            size.width.template as<std::uint64_t>() * size.height.template as<std::uint64_t>()};
     else
         return generic::Area<T>{size.width.as_value() * size.height.as_value()};
 }
