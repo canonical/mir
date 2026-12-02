@@ -93,8 +93,8 @@ public:
              * but that's fine because this is a fatal client error anyway.
              *
              * This fallback mapping will always be a subrange of the full backing, as
-             * the backing is guaranteed to begin on a page-aligned address (as it's
-             * come from `mmap`) and `get_range` has validated that the start + len
+             * the backing is guaranteed to begin on a page-aligned address (as it
+             * comes from `mmap`) and `get_range` has validated that the start + len
              * is within the backing mapping.
              */
             auto const start = reinterpret_cast<uintptr_t>(addr);               // TICS !cppcoreguidelines-pro-type-reinterpret-cast - We're doing pointer arithmetic, there is no alternative
