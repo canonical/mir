@@ -27,6 +27,7 @@
 #include <atomic>
 #include <format>
 #include <boost/throw_exception.hpp>
+#include <unistd.h>
 
 namespace
 {
