@@ -39,6 +39,9 @@
 #include <memory>
 #include <mutex>
 #include <algorithm>
+#include <chrono>
+#include <future>
+#include <thread>
 
 #include <cassert>
 
@@ -631,12 +634,60 @@ TEST_F(TestCursorController, cursor_image_change_is_not_shown_while_hidden)
     controller.cursor_moved_to(1.0f, 1.0f);
 }
 
+TEST_F(TestCursorController, cursor_image_update_is_serialized_with_hiding)
+{
+    StubScene targets{};
+    TestController controller{targets, cursor, default_cursor_image, cursor_observer};
+    auto image = std::make_shared<NamedCursorImage>(cursor_name_1);
+
+    std::promise<void> show_started;
+    std::promise<void> release_show;
+    auto release_show_future = release_show.get_future().share();
+    std::promise<void> hide_called;
+    auto hide_called_future = hide_called.get_future();
+
+    EXPECT_CALL(cursor, show(_)).WillOnce([&](auto const&)
+        {
+            show_started.set_value();
+            release_show_future.wait();
+        });
+    EXPECT_CALL(cursor, hide()).Times(1).WillOnce([&]
+        {
+            hide_called.set_value();
+        });
+
+    std::thread image_update{[&] { controller.image_set_to(image); }};
+    auto const show_status = show_started.get_future().wait_for(std::chrono::seconds{1});
+    if (show_status != std::future_status::ready)
+    {
+        release_show.set_value();
+        image_update.join();
+        FAIL() << "Cursor image update did not attempt to show the cursor";
+        return;
+    }
+
+    std::promise<void> hide_started;
+    std::thread hide_cursor{[&]
+        {
+            hide_started.set_value();
+            controller.set_hidden(true);
+        }};
+    hide_started.get_future().wait();
+    auto const hide_status = hide_called_future.wait_for(std::chrono::seconds{1});
+
+    release_show.set_value();
+    image_update.join();
+    hide_cursor.join();
+
+    EXPECT_EQ(hide_status, std::future_status::timeout);
+}
+
 TEST_F(TestCursorController, first_pointing_device_shows_a_previously_hidden_cursor)
 {
     StubScene targets{};
     TestController controller{targets, cursor, default_cursor_image, cursor_observer};
-    controller.set_hidden(true);
     controller.pointer_unusable();
+    controller.set_hidden(true);
 
     EXPECT_CALL(cursor, show(_)).Times(1);
     EXPECT_CALL(*cursor_observer, pointer_usable()).Times(1);

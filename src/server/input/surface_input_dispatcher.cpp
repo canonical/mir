@@ -698,7 +698,7 @@ void mi::SurfaceInputDispatcher::pointer_usable()
 
 void mi::SurfaceInputDispatcher::pointer_unusable()
 {
-    std::lock_guard lock{dispatcher_mutex};
+    std::unique_lock lock{dispatcher_mutex};
 
     if (!pointer_visible)
         return;
@@ -713,6 +713,11 @@ void mi::SurfaceInputDispatcher::pointer_unusable()
 
     current_target.reset();
     gesture_owner.reset();
+    dispatch_to_gesture_owner = true;
+    auto end_gesture = std::move(on_end_gesture);
+    on_end_gesture = []{};
+    lock.unlock();
+    end_gesture();
 }
 
 void mi::SurfaceInputDispatcher::image_set_to(std::shared_ptr<mir::graphics::CursorImage>)
