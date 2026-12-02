@@ -27,9 +27,12 @@
 #include <atomic>
 #include <format>
 #include <boost/throw_exception.hpp>
+#include <unistd.h>
 
 namespace
 {
+auto const page_size = static_cast<uintptr_t>(sysconf(_SC_PAGE_SIZE));
+
 class ShmBufferSIGBUSHandler
 {
 public:
@@ -85,12 +88,25 @@ public:
 
         auto provide_fallback_mapping() -> bool
         {
+            /* MAP_FIXED requires a page-aligned address, so round down.
+             * This may also zero out some of an earlier buffer with the same backing,
+             * but that's fine because this is a fatal client error anyway.
+             *
+             * This fallback mapping will always be a subrange of the full backing, as
+             * the backing is guaranteed to begin on a page-aligned address (as it
+             * comes from `mmap`) and `get_range` has validated that the start + len
+             * is within the backing mapping.
+             */
+            auto const start = reinterpret_cast<uintptr_t>(addr);               // TICS !cppcoreguidelines-pro-type-reinterpret-cast - We're doing pointer arithmetic, there is no alternative
+            auto const aligned_start = start - start % page_size;
+            auto* const aligned_addr = reinterpret_cast<void*>(aligned_start);  // TICS !cppcoreguidelines-pro-type-reinterpret-cast - We're doing pointer arithmetic, there is no alternative
+
             // Replace the existing mapping with a fallback
             if (mmap(
-                addr, len,
+                aligned_addr, len + (start - aligned_start),
                 PROT_READ | PROT_WRITE,
                 MAP_PRIVATE | MAP_FIXED | MAP_ANONYMOUS,
-                -1, 0) == addr)
+                -1, 0) == aligned_addr)
             {
                 // We've successfully replaced any existing mapping with a new,
                 // all-0, mapping that will not SIGBUS on access.
@@ -100,13 +116,6 @@ public:
             return false;
         }
 
-        ~AccessProtector()
-        {
-            if (used)
-            {
-                munmap(addr, len);
-            }
-        }
     private:
         AccessProtector(void* addr, size_t len)
             : addr{addr},

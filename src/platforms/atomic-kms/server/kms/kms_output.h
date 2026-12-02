@@ -55,8 +55,7 @@ public:
      */
     virtual uint32_t id() const = 0;
 
-    /// Null when there is no selected CRTC or discovery failed. Rebuilt after reset,
-    /// hardware refresh, release or a failed commit.
+    /// Plane capabilities for the selected CRTC, or null when unavailable or invalidated.
     virtual auto plane_capabilities() const -> std::shared_ptr<CrtcPlaneCapabilities const> = 0;
 
     virtual void reset() = 0;

@@ -92,7 +92,8 @@ private:
         std::unique_ptr<kms::ObjectProperties> plane_props;
         std::unique_ptr<kms::ObjectProperties> connector_props;
         std::unique_ptr<kms::ObjectProperties> cursor_props;
-        std::vector<PlaneId> current_overlays;
+        // Holds each enabled overlay's framebuffer until a commit disables the overlay
+        std::vector<ClientPlaneAssignment> current_overlays;
     };
 
     struct CursorState
@@ -127,6 +128,8 @@ private:
     void add_primary_properties(AtomicUpdate& update, Configuration const& conf, FBHandle const& fb) const;
     auto try_add_plane_presentation_properties(
         AtomicUpdate& update, Configuration const& conf, PresentationState const& state) const -> bool;
+    auto commit_disabling_overlays(AtomicUpdate& update, Configuration& conf) -> int;
+    void retire_overlays_without_crtc(Configuration& conf);
     void restore_saved_crtc();
 
     mir::Fd const drm_fd_;
