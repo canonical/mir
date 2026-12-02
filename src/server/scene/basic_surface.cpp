@@ -14,6 +14,7 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include "../compositor/buffer_availability.h"
 #include <mir/scene/basic_surface.h>
 #include <mir/compositor/buffer_stream.h>
 #include <mir/frontend/event_sink.h>
@@ -775,7 +776,7 @@ auto translate_opaque_region(
         });
 }
 //This class avoids locking for long periods of time by copying (or lazy-copying)
-class SurfaceSnapshot : public mg::Renderable
+class SurfaceSnapshot : public mg::Renderable, public mc::BufferAvailability
 {
 public:
     SurfaceSnapshot(
@@ -789,6 +790,7 @@ public:
         mg::Renderable::ID id,
         ms::Surface const* surface,
         std::optional<geom::Rectangles> opaque_region) :
+        BufferAvailability{mc::has_newer_buffer_available(*buffer)},
         entry{std::move(buffer)},
         alpha_{alpha},
         screen_position_{top_left, entry->size()},

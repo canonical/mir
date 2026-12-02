@@ -22,7 +22,9 @@ exceptions after it call `mir::terminate_with_current_exception()`.
 [`MultiMonitorArbiter`](../multi_monitor_arbiter.h) holds current and next submissions plus
 per-compositor "seen current" slots. `compositor_acquire()` advances to next only when no current
 exists or the caller saw current; otherwise it re-serves current. Advancing clears the slots, so the
-queue advances at the fastest compositor's rate. Recreated compositors re-serve current and can stall.
+queue advances at the fastest compositor's rate. If a newer buffer remains in the queue, the submission
+carries that information to its renderable. A compositor schedules another pass when it composes a
+visible renderable with a newer buffer waiting. Culled renderables cannot trigger this retry.
 
 ## Compositing threads
 

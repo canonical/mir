@@ -16,6 +16,7 @@
 
 #include "default_display_buffer_compositor.h"
 
+#include "buffer_availability.h"
 #include <mir/compositor/compositor_report.h>
 #include <mir/compositor/scene.h>
 #include <mir/compositor/scene_element.h>
@@ -121,10 +122,11 @@ mc::DefaultDisplayBufferCompositor::DefaultDisplayBufferCompositor(
 {
 }
 
-bool mc::DefaultDisplayBufferCompositor::composite(mc::SceneElementSequence&& scene_elements, CompositionMode mode)
+auto mc::DefaultDisplayBufferCompositor::composite_with_content_status(
+    SceneElementSequence&& scene_elements, CompositionMode mode) -> Result
 {
     if (scene_elements.size() == 0 && !completed_first_render)
-        return false;
+        return {false, false};
 
     completed_first_render = true;
     report->began_frame(this);
@@ -137,10 +139,13 @@ bool mc::DefaultDisplayBufferCompositor::composite(mc::SceneElementSequence&& sc
 
     mg::RenderableList renderable_list;
     renderable_list.reserve(visible_elements.size());
+    bool has_pending_content = false;
     for (auto const& element : visible_elements)
     {
         element->rendered();
-        renderable_list.push_back(element->renderable());
+        auto renderable = element->renderable();
+        has_pending_content = has_pending_content || has_newer_buffer_available(*renderable);
+        renderable_list.push_back(std::move(renderable));
     }
 
     /*
@@ -187,5 +192,5 @@ bool mc::DefaultDisplayBufferCompositor::composite(mc::SceneElementSequence&& sc
     }
 
     report->finished_frame(this);
-    return true;
+    return {true, has_pending_content};
 }

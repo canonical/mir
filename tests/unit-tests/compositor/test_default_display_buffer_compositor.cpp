@@ -14,6 +14,7 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include "src/server/compositor/buffer_availability.h"
 #include "src/server/compositor/default_display_buffer_compositor.h"
 #include "src/server/report/null_report_factory.h"
 #include <mir/compositor/scene.h>
@@ -409,6 +410,28 @@ TEST_F(DirectPresentationDefaultDisplayBufferCompositor, eligible_output_is_over
     EXPECT_CALL(display_sink, set_next_image(_)).Times(0);
 
     EXPECT_TRUE(compositor->composite(make_scene_elements({fullscreen}), mc::CompositionMode::normal));
+}
+
+TEST_F(DirectPresentationDefaultDisplayBufferCompositor, direct_presentation_can_request_another_composite)
+{
+    using namespace testing;
+    struct PendingRenderable : mtd::FakeRenderable, mc::BufferAvailability
+    {
+        explicit PendingRenderable(geom::Rectangle const& area)
+            : FakeRenderable{area}, BufferAvailability{true}
+        {
+        }
+    };
+    auto const renderable = std::make_shared<PendingRenderable>(screen);
+
+    EXPECT_CALL(*framebuffer_provider, buffer_to_framebuffer(renderable->buffer()));
+    EXPECT_CALL(display_sink, overlay(ElementsAre(_))).WillOnce(Return(true));
+    EXPECT_CALL(mock_renderer, render(_)).Times(0);
+
+    auto const result = compositor->composite_with_content_status(
+        make_scene_elements({renderable}), mc::CompositionMode::normal);
+    EXPECT_TRUE(result.composited);
+    EXPECT_TRUE(result.has_pending_content);
 }
 
 TEST_F(DirectPresentationDefaultDisplayBufferCompositor, eligible_output_is_composited_in_recovery_mode)
