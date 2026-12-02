@@ -29,27 +29,47 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        spread-task:
-        - lxd:...:debian_sid
-        - lxd:...:fedora_44
-        - lxd:...:fedora_45
-        - lxd:...:fedora_clang
-        - lxd:...:fedora_rawhide
-        - lxd:...:spread/ubuntu:asan
-        - lxd:...:spread/ubuntu:asan_clang
-        - lxd:...:spread/ubuntu:clang
-        - lxd:...:spread/ubuntu:mold
-        - lxd:...:spread/ubuntu:tsan
-        - lxd:...:spread/ubuntu:tsan_clang
-        - lxd:...:spread/ubuntu:ubsan
-        - lxd:...:spread/ubuntu:ubsan_clang
-        - lxd:...:ubuntu
-        - lxd:...:ubuntu_arm64
-        - lxd:...:ubuntu_devel
-        - lxd:...:ubuntu_stonking
-        - lxd:...:ubuntu_proposed
-        - lxd:alpine-3.24:...:amd64
-        - lxd:alpine-edge:...:amd64
+        include:
+        - spread-task: lxd:...:debian_sid
+          cacheSize: 0.6G
+        - spread-task: lxd:...:fedora_44
+          cacheSize: 0.8G
+        - spread-task: lxd:...:fedora_45
+          cacheSize: 0.8G
+        - spread-task: lxd:...:fedora_clang
+          cacheSize: 0.3G
+        - spread-task: lxd:...:fedora_rawhide
+          cacheSize: 0.8G
+        - spread-task: lxd:...:spread/ubuntu:asan
+          cacheSize: 0.5G
+        - spread-task: lxd:...:spread/ubuntu:asan_clang
+          cacheSize: 0.4G
+        - spread-task: lxd:...:spread/ubuntu:clang
+          cacheSize: 0.3G
+        - spread-task: lxd:...:spread/ubuntu:mold
+          cacheSize: 0.7G
+        - spread-task: lxd:...:spread/ubuntu:tsan
+          cacheSize: 0.8G
+        - spread-task: lxd:...:spread/ubuntu:tsan_clang
+          cacheSize: 0.4G
+        - spread-task: lxd:...:spread/ubuntu:ubsan
+          cacheSize: 0.5G
+        - spread-task: lxd:...:spread/ubuntu:ubsan_clang
+          cacheSize: 0.4G
+        - spread-task: lxd:...:ubuntu
+          cacheSize: 0.8G
+        - spread-task: lxd:...:ubuntu_arm64
+          cacheSize: 0.8G
+        - spread-task: lxd:...:ubuntu_devel
+          cacheSize: 0.8G
+        - spread-task: lxd:...:ubuntu_stonking
+          cacheSize: 0.8G
+        - spread-task: lxd:...:ubuntu_proposed
+          cacheSize: 0.8G
+        - spread-task: lxd:alpine-3.24:...:amd64
+          cacheSize: 0.6G
+        - spread-task: lxd:alpine-edge:...:amd64
+          cacheSize: 0.6G
 
     runs-on: ${{ contains(matrix.spread-task, 'arm64') && 'ubuntu-26.04-arm' || 'ubuntu-26.04' }}
 
@@ -166,9 +186,8 @@ jobs:
 
     - name: Ensure ccache size
       run: |
-        # a full build yielded at most 650M cache
         cat > "${CCACHE_DIR}/ccache.conf" <<EOF
-        max_size = 800M
+        max_size = ${{ matrix.cacheSize }}
         compression = true
         compression_level = 9
         EOF
