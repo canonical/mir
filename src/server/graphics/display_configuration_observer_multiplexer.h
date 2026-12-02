@@ -70,6 +70,10 @@ private:
 
     std::mutex mutex;
     std::shared_ptr<DisplayConfiguration const> current_config;
+    /// True while configuration_applied is dispatching callbacks. Register
+    /// paths use this to avoid replaying initial_configuration for the same
+    /// config that observers are about to receive as configuration_applied.
+    bool configuration_applied_in_progress{false};
 };
 
 }
