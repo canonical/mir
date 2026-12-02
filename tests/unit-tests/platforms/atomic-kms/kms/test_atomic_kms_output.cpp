@@ -51,6 +51,7 @@ namespace
 {
 constexpr char const* drm_device{"/dev/dri/card0"};
 constexpr uint32_t no_flags{0};
+constexpr int commit_success{0};
 constexpr int mode_width{1920};
 constexpr int mode_height{1080};
 geom::Size const requested_mode_size{mode_width, mode_height};
@@ -352,6 +353,27 @@ public:
         properties[{legal_overlay.id, ids.crtc_id}] = 0;
         return properties;
     }
+
+    auto present_tracked_overlay(mga::AtomicKMSOutput& output_under_test) -> std::weak_ptr<mg::FBHandle const>
+    {
+        auto const state = mixed_state(legal_overlay.id);
+        std::weak_ptr<mg::FBHandle const> weak_overlay = state.client_planes().front().framebuffer;
+        EXPECT_TRUE(output_under_test.page_flip(state));
+        return weak_overlay;
+    }
+
+    void expect_modeset_commit(
+        std::map<AtomicPropertyKey, uint64_t> expected_properties,
+        int result)
+    {
+        EXPECT_CALL(
+            mock_drm,
+            drmModeAtomicCommit(
+                mtd::IsFdOfDevice(drm_device),
+                mtd::AtomicRequestWith(Eq(std::move(expected_properties))),
+                DRM_MODE_ATOMIC_ALLOW_MODESET))
+            .WillOnce(Return(result));
+    }
 };
 
 class AtomicKMSMixedRequestTest : public AtomicKMSMixedPresentationTest, public WithParamInterface<MixedRequestCase>
@@ -513,6 +535,103 @@ INSTANTIATE_TEST_SUITE_P(
         DisableCase{"ResetDisconnectedConnector", &mga::AtomicKMSOutput::reset, true},
         DisableCase{"RefreshDisconnectedConnector", &mga::AtomicKMSOutput::refresh_hardware_state, true}),
     [](TestParamInfo<DisableCase> const& info) { return std::string{info.param.name}; });
+
+// A failed disable leaves the old state on screen, so the output keeps the overlay framebuffer
+// and resubmits the full disable on the next call. Promotion stops meanwhile.
+TEST_F(AtomicKMSMixedPresentationTest, clear_crtc_without_drm_master_keeps_the_overlay_until_retry_succeeds)
+{
+    add_overlay_plane(legal_overlay);
+    auto output_under_test = output();
+    ASSERT_THAT(output_under_test->plane_capabilities(), NotNull());
+    auto const weak_overlay = present_tracked_overlay(*output_under_test);
+
+    expect_modeset_commit(with_overlay_disabled(disabled_properties()), -EACCES);
+    output_under_test->clear_crtc();
+    Mock::VerifyAndClearExpectations(&mock_drm);
+    EXPECT_FALSE(weak_overlay.expired());
+    EXPECT_THAT(output_under_test->plane_capabilities(), IsNull());
+
+    expect_modeset_commit(with_overlay_disabled(disabled_properties()), commit_success);
+    output_under_test->clear_crtc();
+    EXPECT_TRUE(weak_overlay.expired());
+}
+
+TEST_F(AtomicKMSMixedPresentationTest, reset_disconnected_output_keeps_the_overlay_until_retry_succeeds)
+{
+    add_overlay_plane(legal_overlay);
+    auto output_under_test = output();
+    ASSERT_THAT(output_under_test->plane_capabilities(), NotNull());
+    auto const weak_overlay = present_tracked_overlay(*output_under_test);
+
+    connector().connection = DRM_MODE_DISCONNECTED;
+    expect_modeset_commit(with_overlay_disabled(disabled_properties()), -EIO);
+    output_under_test->reset();
+    Mock::VerifyAndClearExpectations(&mock_drm);
+    EXPECT_FALSE(weak_overlay.expired());
+    EXPECT_THAT(output_under_test->plane_capabilities(), IsNull());
+
+    expect_modeset_commit(with_overlay_disabled(disabled_properties()), commit_success);
+    output_under_test->reset();
+    EXPECT_TRUE(weak_overlay.expired());
+}
+
+TEST_F(AtomicKMSMixedPresentationTest, refresh_disconnected_output_keeps_the_overlay_until_retry_succeeds)
+{
+    add_overlay_plane(legal_overlay);
+    auto output_under_test = output();
+    ASSERT_THAT(output_under_test->plane_capabilities(), NotNull());
+    auto const weak_overlay = present_tracked_overlay(*output_under_test);
+
+    connector().connection = DRM_MODE_DISCONNECTED;
+    expect_modeset_commit(with_overlay_disabled(disabled_properties()), -EIO);
+    output_under_test->refresh_hardware_state();
+    Mock::VerifyAndClearExpectations(&mock_drm);
+    EXPECT_FALSE(weak_overlay.expired());
+    EXPECT_THAT(output_under_test->plane_capabilities(), IsNull());
+
+    expect_modeset_commit(with_overlay_disabled(disabled_properties()), commit_success);
+    output_under_test->refresh_hardware_state();
+    EXPECT_TRUE(weak_overlay.expired());
+}
+
+// The CRTC still scans out the overlay after a reset, so its framebuffer must stay alive until
+// the next set_crtc() disables it.
+TEST_F(AtomicKMSMixedPresentationTest, reset_keeps_the_overlay_until_set_crtc_disables_it)
+{
+    add_overlay_plane(legal_overlay);
+    auto output_under_test = output();
+    auto const weak_overlay = present_tracked_overlay(*output_under_test);
+
+    output_under_test->reset();
+    EXPECT_FALSE(weak_overlay.expired());
+
+    expect_modeset_commit(set_crtc_disabling_the_overlay(*this), commit_success);
+    EXPECT_TRUE(output_under_test->set_crtc(StubFramebuffer{primary_framebuffer_id}));
+    EXPECT_TRUE(weak_overlay.expired());
+}
+
+// A failed page flip drops the CRTC record but leaves the overlay programmed, so resetting the
+// output once it is unplugged must disable the overlay and keep its framebuffer until that succeeds.
+TEST_F(AtomicKMSMixedPresentationTest, reset_keeps_the_overlay_left_by_a_failed_page_flip_until_disable_succeeds)
+{
+    add_overlay_plane(legal_overlay);
+    auto output_under_test = output();
+    auto const weak_overlay = present_tracked_overlay(*output_under_test);
+
+    EXPECT_CALL(mock_drm, drmModeAtomicCommit(_, _, no_flags)).WillOnce(Return(-EIO));
+    ASSERT_FALSE(output_under_test->page_flip(mixed_state(legal_overlay.id)));
+    Mock::VerifyAndClearExpectations(&mock_drm);
+
+    connector().connection = DRM_MODE_DISCONNECTED;
+    expect_modeset_commit(with_overlay_disabled({}), -EIO);
+    output_under_test->reset();
+    Mock::VerifyAndClearExpectations(&mock_drm);
+    EXPECT_FALSE(weak_overlay.expired());
+
+    expect_modeset_commit(with_overlay_disabled({}), commit_success);
+    output_under_test->reset();
+    EXPECT_TRUE(weak_overlay.expired());
+}
 
 TEST_F(AtomicKMSOutputTest, set_crtc_commit_failure_returns_false)
 {
