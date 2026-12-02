@@ -51,7 +51,6 @@ namespace geom = mir::geometry;
 mgg::DisplaySink::DisplaySink(
     mir::Fd drm_fd,
     std::shared_ptr<struct gbm_device> gbm,
-    mgg::BypassOption,
     std::shared_ptr<DisplayReport> const& listener,
     std::shared_ptr<KMSOutput> const& output,
     geom::Rectangle const& area,

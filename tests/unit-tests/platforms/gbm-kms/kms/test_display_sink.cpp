@@ -170,7 +170,6 @@ TEST_F(MesaDisplaySinkTest, unrotated_view_area_is_untouched)
     graphics::gbm::DisplaySink sink(
         drm_fd,
         gbm,
-        graphics::gbm::BypassOption::allowed,
         null_display_report(),
         {mock_kms_output},
         display_area,
@@ -192,7 +191,6 @@ TEST_F(MesaDisplaySinkTest, frames_requiring_gl_are_not_throttled)
     graphics::gbm::DisplaySink sink(
         drm_fd,
         gbm,
-        graphics::gbm::BypassOption::allowed,
         null_display_report(),
         {mock_kms_output},
         display_area,
@@ -213,7 +211,6 @@ TEST_F(MesaDisplaySinkTest, untransformed_with_bypassable_list_can_bypass)
     graphics::gbm::DisplaySink sink(
         drm_fd,
         gbm,
-        graphics::gbm::BypassOption::allowed,
         null_display_report(),
         {mock_kms_output},
         display_area,
@@ -227,7 +224,6 @@ TEST_F(MesaDisplaySinkTest, failed_post_keeps_the_previously_visible_framebuffer
     graphics::gbm::DisplaySink sink(
         drm_fd,
         gbm,
-        graphics::gbm::BypassOption::allowed,
         null_display_report(),
         {mock_kms_output},
         display_area,
@@ -297,7 +293,6 @@ TEST_P(MesaPostResult, post_reports_presentation_result)
     graphics::gbm::DisplaySink sink(
         drm_fd,
         gbm,
-        graphics::gbm::BypassOption::allowed,
         null_display_report(),
         mock_kms_output,
         display_area,
@@ -353,7 +348,6 @@ TEST_F(MesaDisplaySinkTest, transformation_not_implemented_internally)
     graphics::gbm::DisplaySink sink(
         drm_fd,
         gbm,
-        graphics::gbm::BypassOption::allowed,
         null_display_report(),
         {mock_kms_output},
         display_area,

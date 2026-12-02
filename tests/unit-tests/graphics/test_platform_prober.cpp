@@ -22,6 +22,7 @@
 #include <boost/throw_exception.hpp>
 #include <ranges>
 #include <string>
+#include <string_view>
 
 #include <mir/console_services.h>
 #include <mir/graphics/platform.h>
@@ -218,6 +219,34 @@ TEST(ServerPlatformProbe, ConstructingWithNoModulesIsAnError)
 }
 
 #if defined(MIR_BUILD_PLATFORM_GBM_KMS) || defined(MIR_BUILD_PLATFORM_ATOMIC_KMS)
+TEST(ServerPlatformProbe, BypassOptionIsRegisteredOnlyByAtomicKms)
+{
+    for (auto const& module : available_platforms())
+    {
+        auto describe = module->load_function<mg::DescribeModule>(describe_module);
+        auto add_options = module->load_function<mg::AddPlatformOptions>("add_graphics_platform_options");
+        boost::program_options::options_description description;
+        add_options(description);
+
+        if (std::string_view{describe()->name} == "mir:atomic-kms")
+        {
+            char const* default_args[] = {"test"};
+            mo::ProgramOption options;
+            options.parse_arguments(description, 1, default_args);
+            EXPECT_FALSE(options.get<bool>("bypass"));
+
+            char const* enable_args[] = {"test", "--bypass=true"};
+            mo::ProgramOption enabled_options;
+            enabled_options.parse_arguments(description, 2, enable_args);
+            EXPECT_TRUE(enabled_options.get<bool>("bypass"));
+        }
+        else
+        {
+            EXPECT_EQ(description.find_nothrow("bypass", false), nullptr);
+        }
+    }
+}
+
 TEST_F(ServerPlatformProbeMockDRM, LoadsMesaPlatformWhenDrmMasterCanBeAcquired)
 {
     // MUST be the first variable to ensure it's destroyed last, lest we attempt to

@@ -89,7 +89,7 @@ void add_graphics_platform_options(boost::program_options::options_description& 
     config.add_options()
         (bypass_option_name,
          boost::program_options::value<bool>()->default_value(false),
-         "Enable bypass optimization for fullscreen surfaces.");
+         "Allow atomic-kms to scan out client buffers directly or use them on hardware overlay planes.");
     mga::Quirks::add_quirks_option(config);
 }
 

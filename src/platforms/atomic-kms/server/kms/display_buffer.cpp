@@ -61,7 +61,7 @@ namespace mgk = mir::graphics::kms;
 mga::DisplaySink::DisplaySink(
     mir::Fd drm_fd,
     std::shared_ptr<struct gbm_device> gbm,
-    mga::BypassOption,
+    mga::BypassOption bypass_option,
     mga::PlanePromotion plane_promotion,
     std::shared_ptr<DisplayReport> const& listener,
     std::shared_ptr<KMSOutput> output,
@@ -72,6 +72,7 @@ mga::DisplaySink::DisplaySink(
       gbm{std::move(gbm)},
       listener(listener),
       output{std::move(output)},
+      bypass_option{bypass_option},
       plane_promotion{plane_promotion},
       area(area),
       transform{transformation},
@@ -120,6 +121,11 @@ void mga::DisplaySink::set_transformation(glm::mat2 const& t, geometry::Rectangl
 
 bool mga::DisplaySink::overlay(std::vector<DisplayElement> const& renderable_list)
 {
+    if (bypass_option == BypassOption::prohibited)
+    {
+        return false;
+    }
+
     if (renderable_list.size() == 1)
     {
         if (auto fb = fullscreen_framebuffer(renderable_list[0]))
@@ -408,6 +414,11 @@ auto mga::DisplaySink::queue_mixed(DisplayElement const& primary, DisplayElement
 auto mga::DisplaySink::plan_presentation(std::vector<std::shared_ptr<Renderable>> const& renderables)
     -> std::optional<LogicalStacking>
 {
+    if (bypass_option == BypassOption::prohibited)
+    {
+        return std::nullopt;
+    }
+
     auto const plane_capabilities = output->plane_capabilities();
     if (!output_maps_1_to_1_to_crtc() || !plane_capabilities)
     {
@@ -534,20 +545,12 @@ auto mga::DisplaySink::gbm_device() const -> std::shared_ptr<struct gbm_device>
 
 void mga::DisplaySink::set_next_image(FramebufferPtr content)
 {
-    std::vector<DisplayElement> const single_buffer = {
-        DisplayElement {
-            view_area(),
-            geom::RectangleF{
-                {0, 0},
-                {view_area().size.width.as_value(), view_area().size.height.as_value()}},
-            std::move(content)
-        }
-    };
-    if (!overlay(single_buffer))
+    auto framebuffer = framebuffer_cast<FBHandle>(std::move(content));
+    if (!framebuffer)
     {
-        // Oh, oh! We should be *guaranteed* to “overlay” a single Framebuffer; this is likely a programming error
         BOOST_THROW_EXCEPTION((std::runtime_error{"Failed to post buffer to display"}));
     }
+    next_state = PresentationState::full_scene(std::move(framebuffer));
 }
 
 namespace {
@@ -730,7 +733,7 @@ auto mga::DisplaySink::maybe_create_allocator(DisplayAllocator::Tag const& type_
         }
         return gbm_allocator.get();
     }
-    if(dynamic_cast<DmaBufDisplayAllocator::Tag const*>(&type_tag))
+    if (bypass_option == BypassOption::allowed && dynamic_cast<DmaBufDisplayAllocator::Tag const*>(&type_tag))
     {
         if (!bypass_allocator)
         {

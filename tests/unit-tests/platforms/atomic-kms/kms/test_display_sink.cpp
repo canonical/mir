@@ -159,12 +159,13 @@ protected:
 
     auto make_sink(
         glm::mat2 const& transformation = glm::mat2{1},
-        mga::PlanePromotion promotion = mga::PlanePromotion::available) -> std::unique_ptr<mga::DisplaySink>
+        mga::PlanePromotion promotion = mga::PlanePromotion::available,
+        mga::BypassOption bypass = mga::BypassOption::allowed) -> std::unique_ptr<mga::DisplaySink>
     {
         return std::make_unique<mga::DisplaySink>(
             drm_fd,
             nullptr,
-            mga::BypassOption::allowed,
+            bypass,
             promotion,
             mir::report::null_display_report(),
             output,
@@ -430,6 +431,30 @@ TEST_F(AtomicDisplaySinkTest, post_is_a_noop_without_a_queued_frame)
         .Times(0);
     EXPECT_CALL(*output, set_crtc(_))
         .Times(0);
+
+    EXPECT_TRUE(sink->post());
+}
+
+TEST_F(AtomicDisplaySinkTest, disabling_bypass_rejects_client_scanout_and_overlay_planes)
+{
+    sink = make_sink(glm::mat2{1}, mga::PlanePromotion::available, mga::BypassOption::prohibited);
+    auto const candidate = make_candidate(display_area);
+    ON_CALL(*candidate, alpha()).WillByDefault(Return(1.0f));
+
+    EXPECT_THAT(sink->acquire_compatible_allocator<mga::DmaBufDisplayAllocator>(), IsNull());
+    EXPECT_FALSE(sink->overlay({legal_primary()}));
+    EXPECT_FALSE(sink->overlay({legal_primary(), client_element(make_client_framebuffer())}));
+    EXPECT_FALSE(sink->plan_presentation({candidate}));
+}
+
+TEST_F(AtomicDisplaySinkTest, disabling_bypass_still_presents_the_composited_frame)
+{
+    sink = make_sink(glm::mat2{1}, mga::PlanePromotion::available, mga::BypassOption::prohibited);
+    auto framebuffer = std::make_unique<NiceMock<mt::MockKMSFramebuffer>>();
+    EXPECT_CALL(*output, page_flip(Property(&mga::PresentationState::primary, Ref(*framebuffer))))
+        .WillOnce(Return(true));
+
+    sink->set_next_image(std::move(framebuffer));
 
     EXPECT_TRUE(sink->post());
 }
