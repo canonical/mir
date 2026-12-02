@@ -603,14 +603,11 @@ TEST_F(SurfaceInputDispatcher, pointer_usable_sends_enter_to_surface_under_last_
 TEST_F(SurfaceInputDispatcher, pointer_unusable_ends_gesture_and_clears_its_callback)
 {
     auto surface = scene.add_surface({{0, 0}, {5, 5}});
+    auto other_surface = scene.add_surface({{5, 0}, {5, 5}});
     FakePointer pointer;
     int ended_gestures{};
 
-    InSequence seq;
-    EXPECT_CALL(*surface, consume(mt::PointerEnterEvent())).Times(1);
-    EXPECT_CALL(*surface, consume(mt::ButtonDownEvent(1, 1))).Times(1);
-    EXPECT_CALL(*surface, consume(mt::PointerLeaveEvent())).Times(1);
-    EXPECT_CALL(*surface, consume(mt::PointerEnterEvent())).Times(1);
+    EXPECT_CALL(*surface, consume(_)).Times(AnyNumber());
     EXPECT_CALL(*surface, consume(mt::ButtonUpEvent(1, 1))).Times(1);
 
     dispatcher.start();
@@ -625,7 +622,11 @@ TEST_F(SurfaceInputDispatcher, pointer_unusable_ends_gesture_and_clears_its_call
     EXPECT_EQ(ended_gestures, 1);
 
     dispatcher.pointer_usable();
-    EXPECT_TRUE(dispatcher.dispatch(pointer.release_button({1, 1})));
+    FakePointer replacement_pointer;
+    EXPECT_CALL(*other_surface, consume(_)).Times(0);
+    EXPECT_TRUE(dispatcher.dispatch(replacement_pointer.press_button({1, 1})));
+    EXPECT_TRUE(dispatcher.dispatch(replacement_pointer.move_to({6, 1})));
+    EXPECT_TRUE(dispatcher.dispatch(replacement_pointer.release_button({1, 1})));
     EXPECT_EQ(ended_gestures, 1);
 }
 

@@ -189,7 +189,9 @@ TEST_F(ServerConfigurationWrapping, cursor_visibility_notifications_reach_wrappe
     cursor_observer_multiplexer->register_early_observer(observer, mir::immediate_executor);
 
     EXPECT_CALL(*observer, pointer_usable()).Times(1);
+    EXPECT_CALL(*observer, pointer_unusable()).Times(1);
     cursor_observer_multiplexer->pointer_usable();
+    cursor_observer_multiplexer->pointer_unusable();
 }
 
 TEST_F(ServerConfigurationWrapping, returns_same_cursor_observer_multiplexer_from_cache)

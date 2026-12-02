@@ -232,13 +232,11 @@ auto mi::CursorController::set_cursor_image_locked(std::unique_lock<std::mutex>&
     {
         if (visible)
             cursor->show(image);
-    }
-    else
-    {
-        cursor->hide();
+        return image;
     }
 
-    return image;
+    cursor->hide();
+    return std::shared_ptr<mg::CursorImage>{};
 }
 
 auto mi::CursorController::update_cursor_image_locked(std::unique_lock<std::mutex>& lock)
