@@ -814,3 +814,6 @@ libmiral.so.8 libmiral8 #MINVER#
  (c++)"miral::DecorationStyle::set_color(miral::DecorationStyle::Element, miral::DecorationStyle::State, unsigned char, unsigned char, unsigned char, unsigned char)@MIRAL_6.2" 6.2.0
  (c++)"miral::DecorationStyle::set_metric(miral::DecorationStyle::Metric, int)@MIRAL_6.2" 6.2.0
  (c++)"miral::DecorationStyle::~DecorationStyle()@MIRAL_6.2" 6.2.0
+ (c++)"miral::SystemdIntegration::SystemdIntegration()@MIRAL_6.2" 6.2.0
+ (c++)"miral::SystemdIntegration::operator()(mir::Server&) const@MIRAL_6.2" 6.2.0
+ (c++)"miral::SystemdIntegration::~SystemdIntegration()@MIRAL_6.2" 6.2.0

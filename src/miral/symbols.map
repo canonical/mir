@@ -821,5 +821,9 @@ global:
     miral::DecorationStyle::set_color*;
     miral::DecorationStyle::set_metric*;
     typeinfo?for?miral::DecorationStyle;
+    miral::SystemdIntegration::?SystemdIntegration*;
+    miral::SystemdIntegration::SystemdIntegration*;
+    miral::SystemdIntegration::operator*;
+    typeinfo?for?miral::SystemdIntegration;
   };
 } MIRAL_6.1;
