@@ -20,6 +20,7 @@
 #include <mir/compositor/display_buffer_compositor.h>
 #include <mir/graphics/platform.h>
 #include <memory>
+#include <utility>
 
 namespace mir
 {
@@ -41,7 +42,27 @@ namespace compositor
 
 class Scene;
 
-class DefaultDisplayBufferCompositor : public DisplayBufferCompositor
+/// A compositor that can request another pass for newer buffers on visible scene elements.
+/// Kept separate so existing compositor implementations can still use the boolean result.
+class ContentAwareDisplayBufferCompositor : public DisplayBufferCompositor
+{
+public:
+    struct Result
+    {
+        bool composited;
+        bool has_pending_content;
+    };
+
+    bool composite(SceneElementSequence&& scene_sequence, CompositionMode mode) final
+    {
+        return composite_with_content_status(std::move(scene_sequence), mode).composited;
+    }
+
+    [[nodiscard]] virtual auto composite_with_content_status(
+        SceneElementSequence&& scene_sequence, CompositionMode mode) -> Result = 0;
+};
+
+class DefaultDisplayBufferCompositor : public ContentAwareDisplayBufferCompositor
 {
 public:
     DefaultDisplayBufferCompositor(
@@ -51,7 +72,7 @@ public:
         std::shared_ptr<graphics::OutputFilter> const& output_filter,
         std::shared_ptr<compositor::CompositorReport> const& report);
 
-    bool composite(SceneElementSequence&& scene_sequence, CompositionMode mode) override;
+    auto composite_with_content_status(SceneElementSequence&& scene_sequence, CompositionMode mode) -> Result override;
 
 private:
     graphics::DisplaySink& display_sink;

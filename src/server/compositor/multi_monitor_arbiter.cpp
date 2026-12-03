@@ -15,6 +15,7 @@
  */
 
 #include "multi_monitor_arbiter.h"
+#include "buffer_availability.h"
 #include <mir/compositor/buffer_stream.h>
 #include <mir/geometry/forward.h>
 #include <mir/graphics/buffer.h>
@@ -39,13 +40,15 @@ struct mc::MultiMonitorArbiter::Submission
 
 namespace
 {
-class TrackingSubmission : public mc::BufferStream::Submission
+class TrackingSubmission : public mc::BufferStream::Submission, public mc::BufferAvailability
 {
 public:
     TrackingSubmission(
         std::shared_ptr<mc::MultiMonitorArbiter::Submission> submission,
+        bool newer_buffer_available,
         std::function<void()> on_claimed)
-        : submission{std::move(submission)},
+        : BufferAvailability{newer_buffer_available},
+          submission{std::move(submission)},
           on_claimed{std::move(on_claimed)}
     {
     }
@@ -111,6 +114,7 @@ auto mc::MultiMonitorArbiter::compositor_acquire(compositor::CompositorID id)
 
     return std::make_shared<TrackingSubmission>(
         current_state->current_submission,
+        static_cast<bool>(current_state->next_submission),
         [me = shared_from_this(), submission = current_state->current_submission, id]()
         {
             auto state = me->state.lock();
