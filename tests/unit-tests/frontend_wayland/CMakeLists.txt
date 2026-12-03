@@ -1,6 +1,7 @@
 list(
   APPEND UNIT_TEST_SOURCES
   ${CMAKE_CURRENT_SOURCE_DIR}/test_wayland_timespec.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test_wl_seat.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test_screencopy_v1_damage_tracker.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test_desktop_file_manager.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test_foreign_toplevel_handle_creation.cpp
