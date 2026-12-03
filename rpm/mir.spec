@@ -35,7 +35,7 @@
 %global mirplatforminput_sover 11
 
 Name:           mir
-Version:        2.32.0~rc
+Version:        2.32.0
 Release:        0%{?dist}
 Summary:        Next generation Wayland display server toolkit
 
@@ -334,8 +334,53 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/miral-shell.desktop
 
 
 %changelog
-* Thu Nov 26 2026 Mir CI Bot <mir-ci-bot@canonical.com> - 2.32.0~rc-1
-- Begin Release Candidate for 2.32.0 release
+* Thu Dec 03 2026 Mir CI Bot <mir-ci-bot@canonical.com> - 2.32.0-1
+- New upstream release 2.32.0
+
+  - ABI summary:
+
+    - miral ABI unchanged at 8
+    - mircommon ABI unchanged at 14
+    - mircore ABI unchanged at 3
+    - miroil ABI bumped to 11
+    - mirplatform ABI bumped to 37
+    - mirserver ABI  bumped to 71
+    - mirwayland ABI unchanged at 7
+    - mirplatformgraphics ABI  bumped to 26
+    - mirinputplatform ABI unchanged at 11
+
+  - Enhancements:
+
+    - miroil: support keyboard events via `dispatch_input_event()` [#5327](https://github.com/canonical/mir/pull/5327)
+    - miroil: Adds BasicTextInputHub for compositors trying to access IMEs for processing inputs for themselves
+      [#5437](https://github.com/canonical/mir/pull/5437)
+    - customize ssd [#5377](https://github.com/canonical/mir/pull/5377)
+    - SSD: Ellipsize long window titles in the middle [#5394](https://github.com/canonical/mir/pull/5394)
+    - Rounded corners are only for restored windows [#5442](https://github.com/canonical/mir/pull/5442)
+    - Constrain popup positioners to the application zone [#5385](https://github.com/canonical/mir/pull/5385)
+    - platforms/wayland: Retry event poll()ing on interrupted syscall
+      [#5375](https://github.com/canonical/mir/pull/5375)
+    - Use Rectangle::centre() for rectangle midpoints [#5345](https://github.com/canonical/mir/pull/5345)
+    - feat: software blitter rendering provider [#5270](https://github.com/canonical/mir/pull/5270)
+    - Full implementation of the blitter::Renderer [#5339](https://github.com/canonical/mir/pull/5339)
+    - Prefer ptyxis in miral-terminal [#5383](https://github.com/canonical/mir/pull/5383)
+    - Add a std::formatter for std::exception [#5346](https://github.com/canonical/mir/pull/5346)
+    - atomic-kms: implement `plan_presentation` [#5380](https://github.com/canonical/mir/pull/5380)
+    - atomic-kms: build and validate one mixed proposal [#5419](https://github.com/canonical/mir/pull/5419)
+
+  - Bugs fixed:
+
+    - XdgPositionerStable::ensure_complete(): report error on the right object
+      [#5362](https://github.com/canonical/mir/pull/5362)
+    - Fix for keyboard LEDs not working once a device's keymap is replaced
+      [#5371](https://github.com/canonical/mir/pull/5371)
+
+  - Documentation:
+
+    - Update README to highlight Office Hours and provide examples of downstream projects
+      [#5381](https://github.com/canonical/mir/pull/5381)
+    - doc: update documentation on use of privileged Wayland extensions
+      [#5289](https://github.com/canonical/mir/pull/5289)
 
 
 * Wed Nov 04 2026 Mir CI Bot <mir-ci-bot@canonical.com> - 2.31.0-1

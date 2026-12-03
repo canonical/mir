@@ -1,7 +1,5 @@
-mir (2.32.0) UNRELEASED; urgency=medium
+mir (2.32.0-0ubuntu26.04) resolute; urgency=medium
 
-  * Begin development for 2.32.0 release
-  * Begin Release Candidate for 2.32.0 release
 
   * New upstream release 2.32.0
 
@@ -50,7 +48,7 @@ mir (2.32.0) UNRELEASED; urgency=medium
       - doc: update documentation on use of privileged Wayland extensions
         [#5289](https://github.com/canonical/mir/pull/5289)
 
- -- Mir CI Bot <mir-ci-bot@canonical.com>  Thu, 26 Nov 2026 15:21:02 +0000
+ -- Mir CI Bot <mir-ci-bot@canonical.com>  Thu, 03 Dec 2026 16:47:17 +0000
 
 mir (2.31.0-1ubuntu26.04) resolute; urgency=medium
 
