@@ -75,10 +75,30 @@ void mir::graphics::MultiplexingCursor::scale(float new_scale)
 
 auto mg::MultiplexingCursor::renderable() -> std::shared_ptr<Renderable>
 {
-    return platform_cursors[0]->renderable();
+    bool needs_compositing = false;
+    for (auto const& cursor : platform_cursors)
+    {
+        if (cursor->needs_compositing())
+        {
+            needs_compositing = true;
+            if (auto renderable = cursor->renderable())
+                return renderable;
+        }
+    }
+
+    if (!needs_compositing && !platform_cursors.empty())
+        return platform_cursors.front()->renderable();
+
+    return nullptr;
 }
 
 auto mg::MultiplexingCursor::needs_compositing() const -> bool
 {
-    return platform_cursors[0]->needs_compositing();
+    for (auto const& cursor : platform_cursors)
+    {
+        if (cursor->needs_compositing())
+            return true;
+    }
+
+    return false;
 }
