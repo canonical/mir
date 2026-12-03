@@ -708,6 +708,14 @@ void mi::SurfaceInputDispatcher::pointer_unusable()
     if (current_target && last_pointer_event)
     {
         auto const* const pev = mir_input_event_get_pointer_event(mir_event_get_input_event(last_pointer_event.get()));
+        if (mir_pointer_event_buttons(pev))
+        {
+            auto release = mev::clone_event(*last_pointer_event);
+            auto const pointer = static_cast<MirPointerEvent*>(release.get());
+            pointer->set_action(mir_pointer_action_button_up);
+            pointer->set_buttons(0);
+            deliver_without_relative_motion(current_target, release.get());
+        }
         send_enter_exit_event(current_target, pev, mir_pointer_action_leave);
     }
 

@@ -21,6 +21,7 @@
 #include <mir/frontend/drag_icon_controller.h>
 #include <mir/geometry/point.h>
 
+#include <cstdint>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -102,6 +103,14 @@ private:
         show
     };
 
+    // A cursor image change together with the generation it was assigned when applied.
+    // Used to drop stale notifications: see notify_image_if_current().
+    struct ImageUpdate
+    {
+        std::shared_ptr<graphics::CursorImage> image;
+        uint64_t generation;
+    };
+
     std::shared_ptr<Scene> const input_targets;
     std::shared_ptr<graphics::Cursor> const cursor;
     std::shared_ptr<graphics::CursorImage> default_cursor_image;
@@ -111,6 +120,9 @@ private:
     std::mutex cursor_state_guard;
     geometry::Point cursor_location;
     std::shared_ptr<graphics::CursorImage> current_cursor;
+    uint64_t image_generation{};
+    std::optional<std::shared_ptr<graphics::CursorImage>> pending_image_notification;
+    bool notifying_image{false};
     Visibility visibility;
     std::weak_ptr<scene::Surface> drag_icon;
 
@@ -120,12 +132,12 @@ private:
 
     void update_visibility(VisibilityChange change);
     void apply_to_cursor(bool visible, std::shared_ptr<graphics::CursorImage> image);
-    auto update_cursor_image_locked(std::unique_lock<std::mutex>&)
-        -> std::optional<std::shared_ptr<graphics::CursorImage>>;
+    auto update_cursor_image_locked(std::unique_lock<std::mutex>&) -> std::optional<ImageUpdate>;
     auto set_cursor_image_locked(
         std::unique_lock<std::mutex>&,
         std::shared_ptr<graphics::CursorImage> const& image)
-        -> std::optional<std::shared_ptr<graphics::CursorImage>>;
+        -> std::optional<ImageUpdate>;
+    void notify_image_if_current(ImageUpdate const& update);
 };
 
 }

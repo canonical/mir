@@ -674,6 +674,63 @@ TEST_F(TestCursorController, cursor_stays_hidden_when_hidden_during_image_update
     EXPECT_FALSE(shown);
 }
 
+TEST_F(TestCursorController, image_notifications_remain_ordered_when_an_observer_is_slow)
+{
+    StubScene targets{};
+    TestController controller{targets, cursor, default_cursor_image, cursor_observer};
+    auto const first = std::make_shared<NamedCursorImage>(cursor_name_1);
+    auto const second = std::make_shared<NamedCursorImage>(cursor_name_2);
+    std::promise<void> first_started;
+    std::promise<void> release_first;
+    auto release = release_first.get_future().share();
+    std::mutex received_guard;
+    std::vector<std::shared_ptr<mg::CursorImage>> received;
+
+    EXPECT_CALL(*cursor_observer, image_set_to(_)).Times(2).WillRepeatedly([&](auto image)
+        {
+            if (image == first)
+            {
+                first_started.set_value();
+                release.wait();
+            }
+            std::lock_guard lock{received_guard};
+            received.push_back(image);
+        });
+
+    std::thread first_update{[&] { controller.image_set_to(first); }};
+    auto const status = first_started.get_future().wait_for(std::chrono::seconds{2});
+    if (status == std::future_status::ready)
+        controller.image_set_to(second);
+    release_first.set_value();
+    first_update.join();
+
+    ASSERT_EQ(status, std::future_status::ready);
+    EXPECT_THAT(received, ElementsAre(first, second));
+}
+
+TEST_F(TestCursorController, image_observer_may_reenter_with_a_new_image)
+{
+    StubScene targets{};
+    TestController controller{targets, cursor, default_cursor_image, cursor_observer};
+    auto const first = std::make_shared<NamedCursorImage>(cursor_name_1);
+    auto const second = std::make_shared<NamedCursorImage>(cursor_name_2);
+    std::vector<std::shared_ptr<mg::CursorImage>> received;
+    bool in_callback{false};
+
+    EXPECT_CALL(*cursor_observer, image_set_to(_)).Times(2).WillRepeatedly([&](auto image)
+        {
+            EXPECT_FALSE(in_callback);
+            in_callback = true;
+            if (image == first)
+                controller.image_set_to(second);
+            received.push_back(image);
+            in_callback = false;
+        });
+
+    controller.image_set_to(first);
+    EXPECT_THAT(received, ElementsAre(first, second));
+}
+
 // The software cursor emits scene_changed() from show() and hide(), which re-enters the controller
 TEST_F(TestCursorController, cursor_may_reenter_controller_from_show_and_hide)
 {
@@ -684,16 +741,27 @@ TEST_F(TestCursorController, cursor_may_reenter_controller_from_show_and_hide)
     ON_CALL(cursor, show(_)).WillByDefault([&](auto const&) { controller.update_cursor_image(); });
     ON_CALL(cursor, hide()).WillByDefault([&] { controller.update_cursor_image(); });
 
-    auto done = std::async(std::launch::async, [&]
+    std::promise<void> finished;
+    auto finished_future = finished.get_future();
+
+    std::thread worker{[&]
         {
             controller.image_set_to(image);
             controller.set_hidden(true);
             controller.set_hidden(false);
             controller.pointer_unusable();
             controller.pointer_usable();
-        });
+            finished.set_value();
+        }};
 
-    ASSERT_EQ(done.wait_for(std::chrono::seconds{5}), std::future_status::ready) << "Deadlock re-entering controller";
+    auto const status = finished_future.wait_for(std::chrono::seconds{2});
+    // There's no safe way to cancel a thread blocked on a lock: if it's still running, leave it
+    // joinable so the test fails fast (std::thread::~thread() calls std::terminate()) rather than
+    // joining and hanging the whole test binary.
+    if (status == std::future_status::ready)
+        worker.join();
+
+    EXPECT_EQ(status, std::future_status::ready) << "Deadlock re-entering controller";
 }
 
 TEST_F(TestCursorController, first_pointing_device_shows_a_previously_hidden_cursor)
