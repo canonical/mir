@@ -705,18 +705,21 @@ void mi::SurfaceInputDispatcher::pointer_unusable()
 
     pointer_visible = false;
 
-    if (current_target && last_pointer_event)
+    if (last_pointer_event)
     {
         auto const* const pev = mir_input_event_get_pointer_event(mir_event_get_input_event(last_pointer_event.get()));
-        if (mir_pointer_event_buttons(pev))
+        auto const release_target = gesture_owner ? gesture_owner : current_target;
+        // A button-up delivered during drag-and-drop would be interpreted as a drop.
+        if (release_target && dispatch_to_gesture_owner && mir_pointer_event_buttons(pev))
         {
             auto release = mev::clone_event(*last_pointer_event);
             auto const pointer = static_cast<MirPointerEvent*>(release.get());
             pointer->set_action(mir_pointer_action_button_up);
             pointer->set_buttons(0);
-            deliver_without_relative_motion(current_target, release.get());
+            deliver_without_relative_motion(release_target, release.get());
         }
-        send_enter_exit_event(current_target, pev, mir_pointer_action_leave);
+        if (current_target)
+            send_enter_exit_event(current_target, pev, mir_pointer_action_leave);
     }
 
     current_target.reset();

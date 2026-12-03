@@ -216,7 +216,7 @@ mi::CursorController::~CursorController()
 }
 
 auto mi::CursorController::set_cursor_image_locked(std::unique_lock<std::mutex>& lock,
-    std::shared_ptr<mg::CursorImage> const& image)
+    std::shared_ptr<mg::CursorImage> image)
     -> std::optional<ImageUpdate>
 {
     if (current_cursor == image)
@@ -276,8 +276,6 @@ void mi::CursorController::notify_image_if_current(ImageUpdate const& update)
         cursor_observer->image_set_to(image);
         lock.lock();
     }
-    notifying_image = false;
-    reset_notifier.release();
 }
 
 void mi::CursorController::update_cursor_image()

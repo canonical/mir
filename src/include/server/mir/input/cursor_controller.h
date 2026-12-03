@@ -135,7 +135,7 @@ private:
     auto update_cursor_image_locked(std::unique_lock<std::mutex>&) -> std::optional<ImageUpdate>;
     auto set_cursor_image_locked(
         std::unique_lock<std::mutex>&,
-        std::shared_ptr<graphics::CursorImage> const& image)
+        std::shared_ptr<graphics::CursorImage> image)
         -> std::optional<ImageUpdate>;
     void notify_image_if_current(ImageUpdate const& update);
 };

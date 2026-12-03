@@ -24,6 +24,7 @@
 #include <miral/window_specification.h>
 
 #include <mir/input/event_builder.h>
+#include <mir/input/cursor_observer_multiplexer.h>
 #include <mir/input/input_device_hub.h>
 #include <mir/input/input_device_registry.h>
 #include <mir/input/input_sink.h>
@@ -40,6 +41,7 @@
 #include <condition_variable>
 #include <string_view>
 #include <mutex>
+#include <thread>
 #include <vector>
 
 #include <gmock/gmock.h>
@@ -133,6 +135,12 @@ struct PointerClient
 {
     PointerEventCache event_cache;
     mir::test::Signal ready;
+    std::atomic<uint32_t> button_serial{};
+    std::atomic<int> button_presses{};
+    std::atomic<bool> drag_cancelled{};
+    std::atomic<bool> drag_dropped{};
+    std::atomic<bool> drag_entered{};
+    std::atomic<bool> drag_performed{};
 
     operator std::function<void(wl_display*)>()
     {
@@ -154,6 +162,18 @@ struct PointerClient
         run_on_client_thread([] {});
     }
 
+    void start_drag()
+    {
+        run_on_client_thread([this]
+            {
+                auto* source = wl_data_device_manager_create_data_source(data_device_manager);
+                wl_data_source_add_listener(source, &data_source_listener, this);
+                wl_data_source_offer(source, "text/plain");
+                wl_data_source_set_actions(source, WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY);
+                wl_data_device_start_drag(data_device, source, surface, nullptr, button_serial.load());
+            });
+    }
+
     void stop()
     {
         {
@@ -173,7 +193,7 @@ private:
         wl_registry_add_listener(registry, &registry_listener, this);
         wl_display_roundtrip(display);
 
-        if (!compositor || !shm || !seat || !wm_base)
+        if (!compositor || !shm || !seat || !wm_base || !data_device_manager)
         {
             ADD_FAILURE() << "required Wayland globals are missing";
             ready.raise();
@@ -182,6 +202,8 @@ private:
 
         pointer = wl_seat_get_pointer(seat);
         wl_pointer_add_listener(pointer, &pointer_listener, this);
+        data_device = wl_data_device_manager_get_data_device(data_device_manager, seat);
+        wl_data_device_add_listener(data_device, &data_device_listener, this);
 
         surface = wl_compositor_create_surface(compositor);
 
@@ -283,6 +305,9 @@ private:
         else if (std::string_view(interface) == wl_seat_interface.name)
             self->seat =
                 static_cast<wl_seat*>(wl_registry_bind(registry, id, &wl_seat_interface, std::min(version, 5u)));
+        else if (std::string_view(interface) == wl_data_device_manager_interface.name)
+            self->data_device_manager = static_cast<wl_data_device_manager*>(
+                wl_registry_bind(registry, id, &wl_data_device_manager_interface, std::min(version, 3u)));
         else if (std::string_view(interface) == mir::wayland::xdg_wm_base_interface_data.name)
             self->wm_base =
                 static_cast<wl_proxy*>(wl_registry_bind(registry, id, &mir::wayland::xdg_wm_base_interface_data, 1));
@@ -329,6 +354,16 @@ private:
         static_cast<PointerClient*>(data)->event_cache.record(PointerEvent::leave);
     }
 
+    static void handle_button(void* data, wl_pointer*, uint32_t serial, uint32_t, uint32_t, uint32_t state)
+    {
+        auto* const self = static_cast<PointerClient*>(data);
+        if (state == WL_POINTER_BUTTON_STATE_PRESSED)
+        {
+            self->button_serial = serial;
+            ++self->button_presses;
+        }
+    }
+
     static wl_registry_listener constexpr registry_listener{&new_global, &global_remove};
 
     static wl_buffer_listener constexpr buffer_listener{&handle_buffer_release};
@@ -351,7 +386,7 @@ private:
         .enter = &handle_enter,
         .leave = &handle_leave,
         .motion = &handle_move,
-        .button = [](void*, wl_pointer*, uint32_t, uint32_t, uint32_t, uint32_t) {},
+        .button = &handle_button,
         .axis = [](void*, wl_pointer*, uint32_t, uint32_t, wl_fixed_t) {},
         .frame = [](void*, wl_pointer*) {},
         .axis_source = [](void*, wl_pointer*, uint32_t) {},
@@ -361,12 +396,47 @@ private:
         .axis_relative_direction = [](void*, wl_pointer*, uint32_t, uint32_t) {}};
 #pragma GCC diagnostic pop
 
+    static inline wl_data_source_listener const data_source_listener{
+        .target = [](void*, wl_data_source*, char const*) {},
+        .send = [](void*, wl_data_source*, char const*, int32_t fd) { close(fd); },
+        .cancelled = [](void* data, wl_data_source*) { static_cast<PointerClient*>(data)->drag_cancelled = true; },
+        .dnd_drop_performed = [](void* data, wl_data_source*)
+            { static_cast<PointerClient*>(data)->drag_performed = true; },
+        .dnd_finished = [](void*, wl_data_source*) {},
+        .action = [](void*, wl_data_source*, uint32_t) {}};
+
+    static inline wl_data_device_listener const data_device_listener{
+        .data_offer = [](void*, wl_data_device*, wl_data_offer* offer)
+            {
+                static wl_data_offer_listener const listener{
+                    .offer = [](void*, wl_data_offer*, char const*) {},
+                    .source_actions = [](void*, wl_data_offer*, uint32_t) {},
+                    .action = [](void*, wl_data_offer*, uint32_t) {}};
+                wl_data_offer_add_listener(offer, &listener, nullptr);
+            },
+        .enter = [](void* data, wl_data_device*, uint32_t serial, wl_surface*, wl_fixed_t, wl_fixed_t, wl_data_offer* offer)
+            {
+                if (offer)
+                {
+                    wl_data_offer_accept(offer, serial, "text/plain");
+                    wl_data_offer_set_actions(offer, WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY,
+                                              WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY);
+                }
+                static_cast<PointerClient*>(data)->drag_entered = true;
+            },
+        .leave = [](void*, wl_data_device*) {},
+        .motion = [](void*, wl_data_device*, uint32_t, wl_fixed_t, wl_fixed_t) {},
+        .drop = [](void* data, wl_data_device*) { static_cast<PointerClient*>(data)->drag_dropped = true; },
+        .selection = [](void*, wl_data_device*, wl_data_offer*) {}};
+
     wl_display* display{nullptr};
     wl_compositor* compositor{nullptr};
     wl_shm* shm{nullptr};
     wl_shm_pool* pool{nullptr};
     wl_seat* seat{nullptr};
     wl_pointer* pointer{nullptr};
+    wl_data_device_manager* data_device_manager{nullptr};
+    wl_data_device* data_device{nullptr};
     wl_surface* surface{nullptr};
     wl_proxy* wm_base{nullptr};
     wl_proxy* xdg_surface{nullptr};
@@ -439,6 +509,7 @@ struct PointerFullscreen : miral::TestServer
                     {
                         input_device_registry = server.the_input_device_registry();
                         input_device_hub = server.the_input_device_hub();
+                        cursor_observers = server.the_cursor_observer_multiplexer();
                     });
             });
 
@@ -482,15 +553,15 @@ struct PointerFullscreen : miral::TestServer
             input_device_registry.lock(), input_device_hub.lock(), mir::input::DeviceCapability::pointer);
     }
 
-    void move_pointer_to(PointF position)
+    void move_pointer_to(PointF position, MirPointerButtons buttons = 0)
     {
         pointer_device->if_started_then(
-            [position](auto* sink, auto* builder)
+            [position, buttons](auto* sink, auto* builder)
             {
                 sink->handle_input(builder->pointer_event(
                     std::nullopt,
                     mir_pointer_action_motion,
-                    MirPointerButtons{0},
+                    buttons,
                     position,
                     DisplacementF{0, 0},
                     mir_pointer_axis_source_none,
@@ -499,6 +570,33 @@ struct PointerFullscreen : miral::TestServer
             });
 
         pointer_client.roundtrip();
+    }
+
+    void pointer_button(bool pressed)
+    {
+        pointer_device->if_started_then(
+            [pressed](auto* sink, auto* builder)
+            {
+                sink->handle_input(builder->pointer_event(
+                    std::nullopt, pressed ? mir_pointer_action_button_down : mir_pointer_action_button_up,
+                    pressed ? mir_pointer_button_primary : 0,
+                    pointer_inside_restored, DisplacementF{0, 0}, mir_pointer_axis_source_none, {}, {}));
+            });
+        pointer_client.roundtrip();
+    }
+
+    template<typename Predicate>
+    bool wait_for_client(Predicate predicate)
+    {
+        auto const deadline = std::chrono::steady_clock::now() + event_timeout;
+        do
+        {
+            pointer_client.roundtrip();
+            if (predicate())
+                return true;
+            std::this_thread::sleep_for(10ms);
+        } while (std::chrono::steady_clock::now() < deadline);
+        return false;
     }
 
     PointerClient pointer_client;
@@ -510,6 +608,7 @@ protected:
     std::shared_ptr<mir::input::VirtualInputDevice> pointer_device;
     std::weak_ptr<mir::input::InputDeviceRegistry> input_device_registry;
     std::weak_ptr<mir::input::InputDeviceHub> input_device_hub;
+    std::shared_ptr<mir::input::CursorObserverMultiplexer> cursor_observers;
 };
 
 TEST_F(PointerFullscreen, cursor_enters_surface_when_fullscreen_grows_under_the_pointer)
@@ -562,4 +661,45 @@ TEST_F(PointerFullscreen, cursor_stays_in_surface_when_restoring_under_the_point
     pointer_client.unset_fullscreen();
 
     EXPECT_THAT(pointer_client.event_cache.last_event(), Eq(PointerEvent::enter));
+}
+
+TEST_F(PointerFullscreen, pointer_becoming_unusable_cancels_drag_and_next_press_is_delivered)
+{
+    start_server_and_client();
+    move_pointer_to(pointer_inside_restored);
+    pointer_button(true);
+    ASSERT_TRUE(wait_for_client([this] { return pointer_client.button_presses == 1; }));
+    pointer_client.start_drag();
+    input_device_registry.lock()->remove_device(pointer_device);
+    // BasicWindowManager keeps a virtual pointer attached, so simulate the last-pointer notification.
+    cursor_observers->pointer_unusable();
+    ASSERT_TRUE(wait_for_client([this] { return pointer_client.drag_cancelled.load(); }));
+    EXPECT_FALSE(pointer_client.drag_dropped);
+    pointer_client.roundtrip();
+
+    pointer_device = miral::test::add_test_device(
+        input_device_registry.lock(), input_device_hub.lock(), mir::input::DeviceCapability::pointer);
+    cursor_observers->pointer_usable();
+    move_pointer_to(pointer_inside_restored);
+    pointer_button(true);
+    EXPECT_TRUE(wait_for_client([this] { return pointer_client.button_presses == 2; }));
+}
+
+TEST_F(PointerFullscreen, releasing_pointer_drops_drag_and_next_press_is_delivered)
+{
+    start_server_and_client();
+    move_pointer_to(pointer_inside_restored);
+    pointer_button(true);
+    ASSERT_TRUE(wait_for_client([this] { return pointer_client.button_presses == 1; }));
+    pointer_client.start_drag();
+    move_pointer_to(pointer_inside_restored, mir_pointer_button_primary);
+    ASSERT_TRUE(wait_for_client([this] { return pointer_client.drag_entered.load(); }));
+    pointer_client.roundtrip();
+    pointer_button(false);
+    ASSERT_TRUE(wait_for_client([this] { return pointer_client.drag_dropped.load(); }));
+    ASSERT_TRUE(wait_for_client([this] { return pointer_client.drag_performed.load(); }));
+    EXPECT_FALSE(pointer_client.drag_cancelled);
+    pointer_client.roundtrip();
+    pointer_button(true);
+    EXPECT_TRUE(wait_for_client([this] { return pointer_client.button_presses == 2; }));
 }
