@@ -1006,7 +1006,8 @@ some information about the arguments, e.g., `append_string()`,
 ### Default arguments
 
 Prefer overloaded functions to default arguments. Overloads make the
-available forms of an API explicit.
+available forms of an API explicit and can provide defaults for any
+arguments, not just trailing ones.
 
 ### Variable-length arrays and alloca()
 

@@ -107,9 +107,7 @@ Use these standard aliases in `.cpp` files for brevity:
 
 - **Exceptions**: Functions should throw exceptions when they cannot meet post-conditions
 - **Exception safety**: Provide at least the basic exception safety guarantee
-- **Fatal errors**: Use `MIR_FATAL_ERROR()` when an unrecoverable internal error occurs.
-- **Assertions**: Use `assert()` only for debug-time programmer invariants, not input validation or behavior that must be
-  enforced in release builds.
+- **Preconditions**: May be verified using `MIR_FATAL_ERROR()` for fatal errors. Do not use `assert()` — its behavior differs between debug and release builds.
 - **Pointers**: Assumed to be valid unless explicitly documented otherwise
 - **Wayland protocol errors**: Client-caused errors (invalid input, protocol violations) should be reported by throwing `mw::ProtocolError` (see the Wayland protocol instructions)
 
