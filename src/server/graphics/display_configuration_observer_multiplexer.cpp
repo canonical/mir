@@ -30,33 +30,63 @@ void mg::DisplayConfigurationObserverMultiplexer::register_interest(
     std::weak_ptr<DisplayConfigurationObserver> const& observer,
     Executor& executor)
 {
-    std::lock_guard lock{mutex};
-    ObserverMultiplexer::register_interest(observer, executor);
-    auto const shared = observer.lock();
-    if (shared && current_config)
+    std::shared_ptr<DisplayConfiguration const> config_to_send;
     {
-        for_single_observer(*shared, &mg::DisplayConfigurationObserver::initial_configuration, current_config);
+        std::lock_guard lock{mutex};
+        ObserverMultiplexer::register_interest(observer, executor);
+        // If configuration_applied is dispatching, skip registration-time
+        // notify: for_each_observer's snapshot will include this observer when
+        // registration happened before the snapshot, and sending initial here
+        // would double-deliver the same config (#5480).
+        if (configuration_applied_in_progress)
+            return;
+        if (observer.lock() && current_config)
+            config_to_send = current_config;
     }
+
+    // Never call observers while holding mutex: an immediate executor can
+    // re-enter register_* and would otherwise deadlock (#5480).
+    auto const shared = observer.lock();
+    if (!shared || !config_to_send)
+        return;
+
+    for_single_observer(
+        *shared,
+        &mg::DisplayConfigurationObserver::initial_configuration,
+        config_to_send);
 }
 
 void mg::DisplayConfigurationObserverMultiplexer::register_early_observer(
     std::weak_ptr<DisplayConfigurationObserver> const& observer,
     Executor& executor)
 {
-    std::lock_guard lock{mutex};
-    ObserverMultiplexer::register_early_observer(observer, executor);
-    auto const shared = observer.lock();
-    if (shared && current_config)
+    std::shared_ptr<DisplayConfiguration const> config_to_send;
     {
-        for_single_observer(*shared, &mg::DisplayConfigurationObserver::initial_configuration, current_config);
+        std::lock_guard lock{mutex};
+        ObserverMultiplexer::register_early_observer(observer, executor);
+        if (configuration_applied_in_progress)
+            return;
+        if (observer.lock() && current_config)
+            config_to_send = current_config;
     }
+
+    auto const shared = observer.lock();
+    if (!shared || !config_to_send)
+        return;
+
+    for_single_observer(
+        *shared,
+        &mg::DisplayConfigurationObserver::initial_configuration,
+        config_to_send);
 }
 
 void mg::DisplayConfigurationObserverMultiplexer::initial_configuration(
     std::shared_ptr<mg::DisplayConfiguration const> const& config)
 {
-    std::lock_guard lock{mutex};
-    current_config = config;
+    {
+        std::lock_guard lock{mutex};
+        current_config = config;
+    }
     for_each_observer(&mg::DisplayConfigurationObserver::initial_configuration, config);
 }
 
@@ -66,8 +96,24 @@ void mg::DisplayConfigurationObserverMultiplexer::configuration_applied(
     {
         std::lock_guard lock{mutex};
         current_config = config;
+        configuration_applied_in_progress = true;
     }
-    for_each_observer(&mg::DisplayConfigurationObserver::configuration_applied, config);
+
+    try
+    {
+        for_each_observer(&mg::DisplayConfigurationObserver::configuration_applied, config);
+    }
+    catch (...)
+    {
+        std::lock_guard lock{mutex};
+        configuration_applied_in_progress = false;
+        throw;
+    }
+
+    {
+        std::lock_guard lock{mutex};
+        configuration_applied_in_progress = false;
+    }
 }
 
 void mg::DisplayConfigurationObserverMultiplexer::base_configuration_updated(
