@@ -14,7 +14,7 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 
-use crate::device::{InputDevicePtr, LibinputDevice, LibinputDeviceState, ScrollState};
+use crate::device::{InputDevicePtr, LibinputDevice, LibinputDeviceState};
 use crate::event_processing::process_libinput_events;
 use crate::fd_store::FdStore;
 use crate::udev_monitor::{UdevEventType, UdevMonitor};
@@ -95,12 +95,6 @@ impl PlatformRs {
         self.state = Some(Arc::new(Mutex::new(LibinputDeviceState {
             known_devices: Vec::new(),
             next_device_id: 0,
-            scroll_state: ScrollState {
-                x_accum: 0.0,
-                y_accum: 0.0,
-                x_scroll_scale: 1.0,
-                y_scroll_scale: 1.0,
-            },
         })));
 
         self.running.store(true, Ordering::Release);
@@ -262,12 +256,6 @@ impl PlatformRs {
                     state: Arc::new(Mutex::new(LibinputDeviceState {
                         known_devices: Vec::new(),
                         next_device_id: 0,
-                        scroll_state: ScrollState {
-                            x_accum: 0.0,
-                            y_accum: 0.0,
-                            x_scroll_scale: 1.0,
-                            y_scroll_scale: 1.0,
-                        },
                     })),
                     bridge: self.bridge.clone(),
                 });

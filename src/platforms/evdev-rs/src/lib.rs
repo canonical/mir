@@ -132,6 +132,37 @@ mod ffi_bridge {
         mir_pointer_handedness_left = 1,
     }
 
+    #[repr(i32)]
+    #[derive(Debug, Copy, Clone, PartialEq, Eq)]
+    pub enum MirTouchpadClickMode {
+        mir_touchpad_click_mode_none = 0,
+        mir_touchpad_click_mode_area_to_click = 1,
+        mir_touchpad_click_mode_finger_count = 2,
+    }
+
+    #[repr(i32)]
+    #[derive(Debug, Copy, Clone, PartialEq, Eq)]
+    pub enum MirTouchpadScrollMode {
+        mir_touchpad_scroll_mode_none = 0,
+        mir_touchpad_scroll_mode_two_finger_scroll = 1,
+        mir_touchpad_scroll_mode_edge_scroll = 2,
+        mir_touchpad_scroll_mode_button_down_scroll = 4,
+        mir_touchpad_scroll_mode_circular_scroll = 8,
+    }
+
+    /// Touchpad settings exchanged with C++. `is_set` is false when the device is not a touchpad.
+    #[derive(Copy, Clone, Default)]
+    pub struct TouchpadSettingsData {
+        pub is_set: bool,
+        pub click_mode: i32,
+        pub scroll_mode: i32,
+        pub button_down_scroll_button: i32,
+        pub tap_to_click: bool,
+        pub disable_while_typing: bool,
+        pub disable_with_mouse: bool,
+        pub middle_mouse_button_emulation: bool,
+    }
+
     #[derive(Copy, Clone)]
     pub struct SetPointerSettingsData {
         pub handedness: i32,
@@ -226,6 +257,8 @@ mod ffi_bridge {
         fn capabilities(self: &LibinputDeviceMetadata) -> u32;
         fn get_pointer_settings(self: &LibinputDevice) -> Box<PointerSettings>;
         fn set_pointer_settings(self: &LibinputDevice, settings: &SetPointerSettingsData);
+        fn get_touchpad_settings(self: &LibinputDevice) -> TouchpadSettingsData;
+        fn set_touchpad_settings(self: &LibinputDevice, settings: &TouchpadSettingsData);
 
         fn evdev_rs_create(
             bridge: SharedPtr<PlatformBridge>,
