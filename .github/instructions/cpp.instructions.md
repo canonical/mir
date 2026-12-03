@@ -82,7 +82,7 @@ Use these standard aliases in `.cpp` files for brevity:
 
 ## C++ features
 
-- **Use C++26 features** where appropriate and supported by Mir's toolchains
+- **C++ features**: Use standard features supported by the toolchains on Mir's supported platforms; in practice, g++ and clang in the latest Ubuntu LTS
 - **Constructors**: Use `explicit` for single-argument constructors
 - **Initialization**: Prefer `{}` initialization (e.g., `int n{5}`). This includes default member initializers — write `bool ready{false};`, not `bool ready = false;`
 - **Null pointers**: Use `nullptr` instead of `NULL` or `0`
@@ -130,8 +130,9 @@ Use these standard aliases in `.cpp` files for brevity:
 - **Public API changes**: When adding, removing, or changing symbols in public headers, update the corresponding `symbols.map` and Debian symbols file — see the ABI & symbols instructions for the procedure.
 - **Inline functions**: Only for small functions (≤10 lines)
 - **Preprocessor macros**: Avoid when possible; prefer inline functions, enums, and const variables
+- **Default arguments**: Prefer overloaded functions
 - **Streams**: Use `std::stringstream` or `std::ostringstream` for in-memory text when appropriate; use Mir's logging APIs for logging
-- **Reference parameters**: Input parameters should be `const` references or values; output parameters are rare and should use non-const references when modifying inputs, or return `std::pair`/`std::tuple` for multiple outputs
+- **Reference parameters**: Use values or `const` references for input; non-`const` references are appropriate for output and input/output parameters
 - **Modern idioms**:
   - **Optionals**: Prefer `value_or()` over `if (opt) ... else ...` for defaults; chain with `.transform(fn).value_or(fallback)` for map-then-default
   - **Container erasure**: Use `std::erase_if(container, predicate)` over manual iterator loops

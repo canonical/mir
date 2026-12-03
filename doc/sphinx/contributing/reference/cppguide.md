@@ -169,10 +169,9 @@ behavior, e.g., for accessors and mutators.
 
 When a header declares inline functions or templates whose definitions
 are needed by code including that header, put the definitions in the
-header or in another self-contained header that it includes. Do not
-split them into separately included `-inl.h` files. If all uses of a
-template are confined to one `.cpp` file, its definition may remain
-there.
+header or in another self-contained header that it includes. If all uses
+of a template are confined to one `.cpp` file, its definition may
+remain there.
 
 ### Function parameter ordering
 
@@ -954,42 +953,16 @@ pieces.
 
 ### Reference arguments
 
-Most parameters passed by reference should be labeled `const`.
-
-**Definition:**
-
-In C, if a function needs to modify a variable, the parameter must use a
-pointer, e.g. `int foo(int *pval)`. In C++, the function can alternatively
-declare a reference parameter: `int foo(int& val)`.
-
-**Pros:**
-
-Defining a parameter as reference avoids ugly code like `(*pval)++`.
-Necessary for some applications like copy constructors. Makes it clear,
-unlike with pointers, that `NULL` is not a possible value.
-
-**Cons:**
-
-References can be confusing, as they have value syntax but pointer
-semantics.
-
-**Decision:**
-
-Within function parameter lists all references must be `const`:
+Use values or `const` references for input parameters. Non-`const`
+references are appropriate for output and input/output parameters, as
+in standard library functions such as `std::swap()`:
 
 ```c++
-void foo(string const& in, string* out);
+void foo(string& out, string const& in);
 ```
 
-In Mir code, input arguments are usually values or `const` references
-while output arguments are usually pointers. Input parameters may be
-`const` pointers. Non-`const` reference parameters are allowed when
-there is a valid reason, but `const` references are preferred for input.
-
-One case when you might want an input parameter to be a `const` pointer
-is if you want to emphasize that the argument is not copied, so it must
-exist for the lifetime of the object; it is usually best to document
-this in comments as well.
+Document any lifetime requirements when a function retains a reference
+or pointer to an argument.
 
 ### Function overloading
 
@@ -1032,11 +1005,8 @@ some information about the arguments, e.g., `append_string()`,
 
 ### Default arguments
 
-Use default arguments when they make a common call clearer and the
-default is unsurprising and stable. Avoid them when the value changes
-the meaning of an operation in a way callers should choose explicitly.
-Declare a default argument once, on the declaration visible to callers;
-do not repeat it in the function definition.
+Prefer overloaded functions to default arguments. Overloads make the
+available forms of an API explicit.
 
 ### Variable-length arrays and alloca()
 
@@ -1108,11 +1078,11 @@ Do not use C-style casts. Instead, use these C++-style casts.
 - Use `reinterpret_cast` to do unsafe conversions of pointer types to
   and from integer and other pointer types. Use this only if you know
   what you are doing and you understand the aliasing issues.
-- Use `dynamic_cast` for checked runtime interface queries or
-  downcasts when the API contract requires them, as in Mir's graphics
-  platform interfaces. Avoid using it for routine type-based branching
-  when virtual dispatch or a type-safe alternative better expresses the
-  design.
+- Avoid using `dynamic_cast` for routine type-based branching when
+  virtual dispatch or a type-safe alternative better expresses the
+  design. Use it for checked runtime interface queries or downcasts
+  when the API contract requires them, as in Mir's graphics platform
+  interfaces.
 
 ### Streams
 
@@ -1353,10 +1323,12 @@ memset(&data, 0, sizeof(data));
 memset(&data, 0, sizeof(Struct));
 ```
 
-### C++26
+### C++ version
 
-Mir's CMake configuration requires C++26. Use C++26 features where they improve the code and are
-supported by Mir's toolchains.
+Mir adopts new standard C++ features as and when they are supported by the toolchains on platforms
+we support.
+
+In practice, this means whatever is supported by g++ and clang in the latest Ubuntu LTS.
 
 ## Naming
 
@@ -2309,11 +2281,12 @@ be placed as shown below.
 If not conditional on an enumerated value, switch statements should
 always have a `default` case (in the case of an enumerated value, the
 compiler will warn you if any values are not handled). If the default
-case should never execute, `assert` may document that debug-time
-programmer invariant. Do not use it to validate input or enforce
-behavior required in release builds.
+case is genuinely unreachable, use `std::unreachable()` from `<utility>`.
+Reaching it is undefined behavior, so handle potentially invalid values
+instead of using it to validate input.
 
 ```c++
+// var is guaranteed to be either 0 or 1.
 switch (var)
 {
 case 0:      // no indent
@@ -2325,7 +2298,7 @@ case 1:
         break;
     }
 default:
-    assert(false);
+    std::unreachable();
 }
 ```
 
