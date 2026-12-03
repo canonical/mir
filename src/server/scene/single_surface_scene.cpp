@@ -71,14 +71,19 @@ auto ms::SingleSurfaceScene::scene_elements_for(mc::CompositorID id) -> mc::Scen
     mc::SceneElementSequence elements;
     if (auto const locked = surface.lock())
     {
-        for (auto& renderable : locked->generate_renderables(id))
+        auto [renderables, renderable_state] = locked->generate_renderables(id);
+        auto const state = renderable_state == ms::Surface::RenderableState::Latest ?
+            mc::SceneElement::SceneElementState::Latest :
+            mc::SceneElement::SceneElementState::NewerBufferAvailable;
+        for (auto& renderable : renderables)
         {
             elements.emplace_back(
                 std::make_shared<SurfaceSceneElement>(
                     locked->name(),
                     renderable,
                     rendering_tracker,
-                    id));
+                    id,
+                    state));
         }
     }
     return elements;

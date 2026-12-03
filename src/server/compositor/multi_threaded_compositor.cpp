@@ -67,6 +67,11 @@ public:
         return renderable_;
     }
 
+    auto state() const -> SceneElementState override
+    {
+        return SceneElementState::Latest;
+    }
+
     void rendered() override
     {
     }
@@ -198,8 +203,13 @@ public:
                                 scene_elements.push_back(std::make_shared<CursorSceneElement>(cursor_renderable));
                         }
 
-                        if (compositor->composite(std::move(scene_elements), mode))
+                        auto const [composited, content_status] = compositor->composite(std::move(scene_elements), mode);
+                        if (composited)
                             needs_post = true;
+
+                        // If this compositor did not latch all the most recent buffers, schedule another pass
+                        if (content_status == mc::ContentStatus::HasPendingContent)
+                            wakeup.raise();
                     }
 
                     // We can skip the post if none of the compositors ended up compositing
