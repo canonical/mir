@@ -10,7 +10,7 @@ add_subdirectory(time)
 add_subdirectory(dispatch)
 
 # TODO we need a place to manage ABI and related versioning but use this as placeholder
-set(MIRCOMMON_ABI 14)
+set(MIRCOMMON_ABI 15)
 set(symbol_map ${CMAKE_CURRENT_SOURCE_DIR}/symbols.map)
 
 add_library(mircommon SHARED
@@ -88,7 +88,8 @@ add_custom_target(
         --library-name mir_common
         --version ${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR}
         --symbols-map-path="${CMAKE_CURRENT_SOURCE_DIR}/symbols.map"
-        --include-dirs="$<JOIN:$<TARGET_PROPERTY:mircommon,INTERFACE_INCLUDE_DIRECTORIES>,:>"
+        --external-headers-directory="${PROJECT_SOURCE_DIR}/include/common"
+        --include-dirs="$<JOIN:$<TARGET_PROPERTY:mircommon,INTERFACE_INCLUDE_DIRECTORIES>,:>:${PROJECT_SOURCE_DIR}/include/core:${PROJECT_SOURCE_DIR}/include/platform"
     WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
 
 add_custom_target(
@@ -97,6 +98,7 @@ add_custom_target(
         --library-name mir_common
         --version ${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR}
         --symbols-map-path="${CMAKE_CURRENT_SOURCE_DIR}/symbols.map"
-        --include-dirs="$<JOIN:$<TARGET_PROPERTY:mircommon,INTERFACE_INCLUDE_DIRECTORIES>,:>"
+        --external-headers-directory="${PROJECT_SOURCE_DIR}/include/common"
+        --include-dirs="$<JOIN:$<TARGET_PROPERTY:mircommon,INTERFACE_INCLUDE_DIRECTORIES>,:>:${PROJECT_SOURCE_DIR}/include/core:${PROJECT_SOURCE_DIR}/include/platform"
         --diff
     WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")

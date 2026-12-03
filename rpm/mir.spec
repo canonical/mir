@@ -25,7 +25,7 @@
 
 # Track various library soversions
 %global miral_sover 8
-%global mircommon_sover 14
+%global mircommon_sover 15
 %global mircore_sover 3
 %global miroil_sover 11
 %global mirplatform_sover 37
