@@ -316,7 +316,7 @@ void mi::SurfaceInputDispatcher::surface_moved(ms::Surface const* moved_surface)
 {
     std::lock_guard lock{dispatcher_mutex};
 
-    if (!last_pointer_event)
+    if (!last_pointer_event || !pointer_visible)
         return;
 
     auto ctx = context_for_event(
@@ -347,7 +347,7 @@ void mi::SurfaceInputDispatcher::surface_resized()
 {
     std::lock_guard lock{dispatcher_mutex};
 
-    if (!last_pointer_event)
+    if (!last_pointer_event || !pointer_visible)
         return;
 
     auto ctx = context_for_event(
@@ -435,7 +435,24 @@ bool mi::SurfaceInputDispatcher::dispatch_pointer(MirInputDeviceId /*id*/, std::
 {
     auto const ev = event.get();
     std::unique_lock lg(dispatcher_mutex);
+    if (!pointer_visible)
+    {
+        auto const* pointer = mir_input_event_get_pointer_event(mir_event_get_input_event(ev));
+        if (mir_pointer_event_buttons(pointer))
+        {
+            auto copy = mev::clone_event(*event);
+            static_cast<MirPointerEvent*>(copy.get())->set_buttons(0);
+            last_pointer_event = std::move(copy);
+        }
+        else
+        {
+            last_pointer_event = event;
+        }
+        return false;
+    }
+
     last_pointer_event = event;
+
     auto const* input_ev = mir_event_get_input_event(ev);
     auto const* pev = mir_input_event_get_pointer_event(input_ev);
     auto action = mir_pointer_event_action(pev);
@@ -661,4 +678,76 @@ void mir::input::SurfaceInputDispatcher::disable_dispatch_to_gesture_owner(std::
     std::lock_guard lg(dispatcher_mutex);
     dispatch_to_gesture_owner = false;
     this->on_end_gesture = std::move(on_end_gesture);
+}
+
+void mi::SurfaceInputDispatcher::cursor_moved_to(float, float)
+{
+}
+
+void mi::SurfaceInputDispatcher::pointer_usable()
+{
+    std::lock_guard lock{dispatcher_mutex};
+
+    if (pointer_visible)
+        return;
+
+    pointer_visible = true;
+
+    if (!last_pointer_event)
+        return;
+
+    auto ctx = context_for_event(
+        last_pointer_event.get(),
+        current_target,
+        [this](auto point) { return scene->input_surface_at(point); });
+
+    if (dispatch_scene_change_enter_exit_events(
+        ctx,
+        [this](auto surf, auto pev, auto action) { this->send_enter_exit_event(surf, pev, action); }))
+    {
+        ctx.current_target = ctx.target_surface;
+    }
+}
+
+void mi::SurfaceInputDispatcher::pointer_unusable()
+{
+    std::unique_lock lock{dispatcher_mutex};
+
+    if (!pointer_visible)
+        return;
+
+    pointer_visible = false;
+
+    if (last_pointer_event)
+    {
+        auto const* const pev = mir_input_event_get_pointer_event(mir_event_get_input_event(last_pointer_event.get()));
+        auto const release_target = gesture_owner ? gesture_owner : current_target;
+        // A button-up delivered during drag-and-drop would be interpreted as a drop.
+        if (release_target && dispatch_to_gesture_owner && mir_pointer_event_buttons(pev))
+        {
+            auto release = mev::clone_event(*last_pointer_event);
+            auto const pointer = static_cast<MirPointerEvent*>(release.get());
+            pointer->set_action(mir_pointer_action_button_up);
+            pointer->set_buttons(0);
+            deliver_without_relative_motion(release_target, release.get());
+        }
+        if (current_target)
+            send_enter_exit_event(current_target, pev, mir_pointer_action_leave);
+
+        auto cancelled = mev::clone_event(*last_pointer_event);
+        static_cast<MirPointerEvent*>(cancelled.get())->set_buttons(0);
+        last_pointer_event = std::move(cancelled);
+    }
+
+    current_target.reset();
+    gesture_owner.reset();
+    dispatch_to_gesture_owner = true;
+    auto end_gesture = std::move(on_end_gesture);
+    on_end_gesture = []{};
+    lock.unlock();
+    end_gesture();
+}
+
+void mi::SurfaceInputDispatcher::image_set_to(std::shared_ptr<mir::graphics::CursorImage>)
+{
 }

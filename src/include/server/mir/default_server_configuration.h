@@ -363,6 +363,7 @@ protected:
     virtual std::shared_ptr<shell::Shell>  wrap_shell(
         std::shared_ptr<shell::Shell> const& wrapped);
 
+    /** Wrappers forwarding pointer usability must also notify observers registered on them. */
     virtual std::shared_ptr<input::CursorObserverMultiplexer>  wrap_cursor_observer_multiplexer(
         std::shared_ptr<input::CursorObserverMultiplexer> const& wrapped);
 /** @} */

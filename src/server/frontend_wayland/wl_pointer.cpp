@@ -225,6 +225,12 @@ void mf::WlPointer::leave(std::optional<std::shared_ptr<MirPointerEvent const>> 
     destroy_listener_id = {};
 }
 
+void mf::WlPointer::end_drag()
+{
+    // The drag consumes the final release, or ends because the pointer became unusable.
+    current_buttons = 0;
+}
+
 void mf::WlPointer::buttons(std::shared_ptr<MirPointerEvent const> const& event)
 {
     MirPointerButtons const event_buttons = mir_pointer_event_buttons(event.get());

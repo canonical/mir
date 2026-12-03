@@ -1,4 +1,4 @@
-MIR_SERVER_INTERNAL_2.32 {
+MIR_SERVER_INTERNAL_2.33 {
 global:
   extern "C++" {
     VTT?for?mir::DefaultServerConfiguration;
@@ -377,6 +377,7 @@ global:
     mir::input::CursorController::pointer_unusable*;
     mir::input::CursorController::pointer_usable*;
     mir::input::CursorController::set_drag_icon*;
+    mir::input::CursorController::set_hidden*;
     mir::input::CursorController::update_cursor_image*;
     mir::input::CursorImages::?CursorImages*;
     mir::input::CursorImages::CursorImages*;
