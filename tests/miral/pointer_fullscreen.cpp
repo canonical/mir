@@ -61,13 +61,13 @@ namespace
 Rectangle const output{{0, 0}, {1600, 1600}};
 
 /// A restored window small enough that it cannot cover `pointer_outside_restored`.
-Rectangle const restored_geometry{{100, 100}, {100, 100}};
+Rectangle const restored_geometry{{50, 50}, {100, 100}};
 
 /// Well away from `restored_geometry`, but inside the (fullscreen) output.
 PointF const pointer_outside_restored{1200, 1200};
 
-/// Inside `restored_geometry`, and so covered by the window in both states.
-PointF const pointer_inside_restored{150, 150};
+/// Inside both the restored buffer and that buffer after it moves to the fullscreen origin.
+PointF const pointer_inside_restored{75, 75};
 
 auto const event_timeout = 5s;
 
@@ -79,6 +79,7 @@ enum : uint32_t
     xdg_surface_ack_configure = 4,
     xdg_toplevel_set_fullscreen = 11,
     xdg_toplevel_unset_fullscreen = 12,
+    xdg_toplevel_state_fullscreen = 2,
 };
 
 // Helper to avoid the need for C-style casts when adding a listener
@@ -107,6 +108,8 @@ class PointerEventCache
 public:
     void record(PointerEvent e)
     {
+        if (e == PointerEvent::leave)
+            ++leaves;
         event = e;
     }
 
@@ -115,15 +118,22 @@ public:
         return event.load();
     }
 
+    auto leave_count() const
+    {
+        return leaves.load();
+    }
+
     /// Ignore everything recorded so far, so a test can assert on one transition in isolation.
     void reset()
     {
         event = std::nullopt;
+        leaves = 0;
     }
 
 private:
 
     std::atomic<std::optional<PointerEvent>> event;
+    std::atomic<unsigned> leaves{0};
 };
 
 /// A single xdg_toplevel with a wl_pointer, driven from the test thread by posting tasks onto
@@ -141,17 +151,25 @@ struct PointerClient
 
     void set_fullscreen()
     {
-        run_on_client_thread([this] { wl_proxy_marshal(toplevel, xdg_toplevel_set_fullscreen, nullptr); });
+        change_fullscreen(true);
     }
 
     void unset_fullscreen()
     {
-        run_on_client_thread([this] { wl_proxy_marshal(toplevel, xdg_toplevel_unset_fullscreen); });
+        change_fullscreen(false);
     }
 
     void roundtrip()
     {
         run_on_client_thread([] {});
+    }
+
+    void wait_for_event(PointerEvent event)
+    {
+        run_on_client_thread([this, event]
+            {
+                wait_until([this, event] { return event_cache.last_event() == event; });
+            });
     }
 
     void stop()
@@ -201,9 +219,65 @@ private:
         // Mir only creates the scene surface (and so the window) once content is attached.
         attach_buffer();
         wl_display_roundtrip(display);
+        wl_display_roundtrip(display);
 
         ready.raise();
         dispatch_until_stopped();
+    }
+
+    void change_fullscreen(bool fullscreen)
+    {
+        run_on_client_thread([this, fullscreen]
+            {
+                // A sync alone can precede the asynchronously delivered configure and its buffer commit.
+                configured_size.reset();
+                if (fullscreen)
+                    wl_proxy_marshal(toplevel, xdg_toplevel_set_fullscreen, nullptr);
+                else
+                    wl_proxy_marshal(toplevel, xdg_toplevel_unset_fullscreen);
+
+                auto const expected_size = fullscreen ? output.size : restored_geometry.size;
+                wait_until([this, fullscreen, expected_size]
+                    {
+                        return configured_size == expected_size && configured_fullscreen == fullscreen;
+                    });
+            });
+    }
+
+    void wait_until(std::function<bool()> const& condition)
+    {
+        auto const deadline = std::chrono::steady_clock::now() + event_timeout;
+        while (!condition())
+        {
+            if (wl_display_dispatch_pending(display) < 0 || wl_display_flush(display) < 0)
+            {
+                ADD_FAILURE() << "Wayland dispatch failed";
+                return;
+            }
+            if (condition())
+                return;
+
+            auto const remaining = std::chrono::duration_cast<std::chrono::milliseconds>(
+                deadline - std::chrono::steady_clock::now());
+            if (remaining <= 0ms)
+                break;
+
+            pollfd fd{wl_display_get_fd(display), POLLIN, 0};
+            auto const result = poll(&fd, 1, static_cast<int>(remaining.count()));
+            if (result < 0)
+            {
+                ADD_FAILURE() << "Wayland poll failed";
+                return;
+            }
+            if (result == 0)
+                break;
+            if (wl_display_dispatch(display) < 0)
+            {
+                ADD_FAILURE() << "Wayland dispatch failed";
+                return;
+            }
+        }
+        EXPECT_TRUE(condition()) << "Timed out waiting for Wayland event";
     }
 
     /// Runs `task` on the client thread, returning once it (and the resulting round-trip)
@@ -217,20 +291,12 @@ private:
                 [this, done, task = std::move(task)]
                 {
                     task();
-                    wl_display_roundtrip(display);
-
-                    wl_display_flush(display);
-
-                    pollfd fd{wl_display_get_fd(display), POLLIN, 0};
-                    if (poll(&fd, 1, 10) > 0)
-                        wl_display_dispatch(display);
-                    else
-                        wl_display_dispatch_pending(display);
+                    EXPECT_GE(wl_display_roundtrip(display), 0);
                     done->raise();
                 });
         }
         cv.notify_one();
-        EXPECT_TRUE(done->wait_for(event_timeout));
+        EXPECT_TRUE(done->wait_for(2 * event_timeout));
     }
 
     void dispatch_until_stopped()
@@ -300,17 +366,30 @@ private:
         auto* const self = static_cast<PointerClient*>(data);
         wl_proxy_marshal(xdg_surface, xdg_surface_ack_configure, serial);
         if (self->surface)
+        {
             self->attach_buffer();
+            self->configured_size = Size{self->width, self->height};
+            self->configured_fullscreen = self->pending_fullscreen;
+        }
     }
 
-    static void handle_toplevel_configure(void* data, wl_proxy*, int32_t width, int32_t height, wl_array*)
+    static void handle_toplevel_configure(void* data, wl_proxy*, int32_t width, int32_t height, wl_array* states)
     {
         auto* const self = static_cast<PointerClient*>(data);
-        if (width > 0 && height > 0)
-        {
+        auto const* const first = static_cast<uint32_t const*>(states->data);
+        self->pending_fullscreen = false;
+        for (size_t i = 0; i < states->size / sizeof(uint32_t); ++i)
+            self->pending_fullscreen |= first[i] == xdg_toplevel_state_fullscreen;
+
+        if (width > 0)
             self->width = width;
+        else if (!self->pending_fullscreen)
+            self->width = restored_geometry.size.width.as_int();
+
+        if (height > 0)
             self->height = height;
-        }
+        else if (!self->pending_fullscreen)
+            self->height = restored_geometry.size.height.as_int();
     }
 
     static void handle_toplevel_close(void*, wl_proxy*) {}
@@ -373,6 +452,9 @@ private:
     wl_proxy* toplevel{nullptr};
     int width{restored_geometry.size.width.as_int()};
     int height{restored_geometry.size.height.as_int()};
+    bool pending_fullscreen{false};
+    bool configured_fullscreen{false};
+    std::optional<Size> configured_size;
 
     std::mutex mutex;
     std::condition_variable cv;
@@ -519,6 +601,7 @@ TEST_F(PointerFullscreen, cursor_enters_surface_when_fullscreen_grows_under_the_
     EXPECT_THAT(pointer_client.event_cache.last_event(), Ne(PointerEvent::enter));
 
     pointer_client.set_fullscreen();
+    pointer_client.wait_for_event(PointerEvent::enter);
 
     EXPECT_THAT(pointer_client.event_cache.last_event(), Eq(PointerEvent::enter));
 }
@@ -529,10 +612,12 @@ TEST_F(PointerFullscreen, cursor_leaves_surface_when_restore_moves_it_away_from_
 
     move_pointer_to(pointer_outside_restored);
     pointer_client.set_fullscreen();
+    pointer_client.wait_for_event(PointerEvent::enter);
     ASSERT_THAT(pointer_client.event_cache.last_event(), Eq(PointerEvent::enter));
 
     pointer_client.event_cache.reset();
     pointer_client.unset_fullscreen();
+    pointer_client.wait_for_event(PointerEvent::leave);
 
     EXPECT_THAT(pointer_client.event_cache.last_event(), Eq(PointerEvent::leave));
 }
@@ -542,13 +627,16 @@ TEST_F(PointerFullscreen, cursor_stays_in_surface_when_fullscreening_under_the_p
     start_server_and_client();
 
     move_pointer_to(pointer_inside_restored);
+    pointer_client.wait_for_event(PointerEvent::enter);
 
     ASSERT_THAT(pointer_client.event_cache.last_event(), Eq(PointerEvent::enter));
 
+    auto const leaves_before = pointer_client.event_cache.leave_count();
     pointer_client.set_fullscreen();
 
     // The surface is under the pointer both before and after, so the client must not be told it left.
     EXPECT_THAT(pointer_client.event_cache.last_event(), Eq(PointerEvent::enter));
+    EXPECT_THAT(pointer_client.event_cache.leave_count(), Eq(leaves_before));
 }
 
 TEST_F(PointerFullscreen, cursor_stays_in_surface_when_restoring_under_the_pointer)
@@ -556,10 +644,13 @@ TEST_F(PointerFullscreen, cursor_stays_in_surface_when_restoring_under_the_point
     start_server_and_client();
 
     move_pointer_to(pointer_inside_restored);
+    pointer_client.wait_for_event(PointerEvent::enter);
     pointer_client.set_fullscreen();
     ASSERT_THAT(pointer_client.event_cache.last_event(), Eq(PointerEvent::enter));
 
+    auto const leaves_before = pointer_client.event_cache.leave_count();
     pointer_client.unset_fullscreen();
 
     EXPECT_THAT(pointer_client.event_cache.last_event(), Eq(PointerEvent::enter));
+    EXPECT_THAT(pointer_client.event_cache.leave_count(), Eq(leaves_before));
 }
