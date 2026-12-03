@@ -55,7 +55,7 @@ def find_libclang() -> Optional[str]:
     Prefers the LLVM version the Python bindings were built for, then the newest one.
     """
     # The bindings default to the library name of their own version (e.g. "libclang-21.so")
-    bindings_version = _llvm_major_version(clang.cindex.Config().get_filename())
+    bindings_version = _llvm_major_version(clang.cindex.Config().get_filename() or "")
 
     patterns = [
         "/usr/lib/llvm-*/lib/libclang-*.so.1",  # Debian, Ubuntu
