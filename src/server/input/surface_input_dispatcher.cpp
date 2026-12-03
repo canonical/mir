@@ -435,10 +435,23 @@ bool mi::SurfaceInputDispatcher::dispatch_pointer(MirInputDeviceId /*id*/, std::
 {
     auto const ev = event.get();
     std::unique_lock lg(dispatcher_mutex);
-    last_pointer_event = event;
-
     if (!pointer_visible)
+    {
+        auto const* pointer = mir_input_event_get_pointer_event(mir_event_get_input_event(ev));
+        if (mir_pointer_event_buttons(pointer))
+        {
+            auto copy = mev::clone_event(*event);
+            static_cast<MirPointerEvent*>(copy.get())->set_buttons(0);
+            last_pointer_event = std::move(copy);
+        }
+        else
+        {
+            last_pointer_event = event;
+        }
         return false;
+    }
+
+    last_pointer_event = event;
 
     auto const* input_ev = mir_event_get_input_event(ev);
     auto const* pev = mir_input_event_get_pointer_event(input_ev);
@@ -720,6 +733,10 @@ void mi::SurfaceInputDispatcher::pointer_unusable()
         }
         if (current_target)
             send_enter_exit_event(current_target, pev, mir_pointer_action_leave);
+
+        auto cancelled = mev::clone_event(*last_pointer_event);
+        static_cast<MirPointerEvent*>(cancelled.get())->set_buttons(0);
+        last_pointer_event = std::move(cancelled);
     }
 
     current_target.reset();

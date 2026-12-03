@@ -603,6 +603,42 @@ TEST_F(SurfaceInputDispatcher, pointer_unusable_releases_pressed_buttons_before_
     EXPECT_TRUE(dispatcher.dispatch(pointer.press_button({1, 1})));
 }
 
+TEST_F(SurfaceInputDispatcher, pointer_usable_does_not_restore_cancelled_buttons)
+{
+    auto surface = scene.add_surface({{0, 0}, {5, 5}});
+    FakePointer pointer;
+    dispatcher.start();
+    EXPECT_TRUE(dispatcher.dispatch(pointer.press_button({1, 1})));
+    dispatcher.pointer_unusable();
+
+    EXPECT_CALL(*surface, consume(mt::PointerEnterEvent()))
+        .WillOnce([](auto const& event)
+            {
+                auto const* pointer_event = mir_input_event_get_pointer_event(mir_event_get_input_event(event.get()));
+                EXPECT_EQ(mir_pointer_event_buttons(pointer_event), 0);
+            });
+    dispatcher.pointer_usable();
+}
+
+TEST_F(SurfaceInputDispatcher, hidden_pointer_motion_does_not_restore_cancelled_drag_buttons)
+{
+    auto surface = scene.add_surface({{0, 0}, {5, 5}});
+    FakePointer pointer;
+    dispatcher.start();
+    EXPECT_TRUE(dispatcher.dispatch(pointer.press_button({1, 1})));
+    dispatcher.disable_dispatch_to_gesture_owner([] {});
+    dispatcher.pointer_unusable();
+    EXPECT_FALSE(dispatcher.dispatch(pointer.move_to({2, 2})));
+
+    EXPECT_CALL(*surface, consume(mt::PointerEnterEvent()))
+        .WillOnce([](auto const& event)
+            {
+                auto const* pointer_event = mir_input_event_get_pointer_event(mir_event_get_input_event(event.get()));
+                EXPECT_EQ(mir_pointer_event_buttons(pointer_event), 0);
+            });
+    dispatcher.pointer_usable();
+}
+
 TEST_F(SurfaceInputDispatcher, pointer_unusable_releases_buttons_on_gesture_owner_after_target_changes)
 {
     auto origin = scene.add_surface({{0, 0}, {5, 5}});
