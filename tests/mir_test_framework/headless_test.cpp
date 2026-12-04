@@ -22,6 +22,7 @@
 #include <mir/geometry/rectangle.h>
 #include <mir/graphics/display.h>
 #include <mir/graphics/rendering_providers.h>
+#include <mir/test/doubles/mock_window_manager.h>
 #include <mir_test_framework/executable_path.h>
 
 #include <boost/throw_exception.hpp>
@@ -44,6 +45,11 @@ mtf::HeadlessTest::HeadlessTest()
     add_to_environment("MIR_SERVER_PLATFORM_INPUT_LIB", "mir:stub-input");
     add_to_environment("MIR_SERVER_ENABLE_KEY_REPEAT", "false");
     add_to_environment("MIR_SERVER_CONSOLE_PROVIDER", "none");
+
+    server.override_the_window_manager_builder([](mir::shell::FocusController*)
+        {
+            return std::make_shared<testing::NiceMock<mir::test::doubles::MockWindowManager>>();
+        });
 
     server.override_the_display_buffer_compositor_factory(
         [this]() -> std::shared_ptr<mir::compositor::DisplayBufferCompositorFactory>
