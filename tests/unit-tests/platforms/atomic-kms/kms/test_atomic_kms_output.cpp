@@ -15,15 +15,19 @@
  */
 
 #include "atomic_kms_output.h"
+#include "display.h"
 #include "fake_plane_properties.h"
 #include "plane_capabilities.h"
 #include "presentation_state.h"
+#include "src/server/report/null_report_factory.h"
 
 #include <mir/geometry/rectangle.h>
+#include <mir/graphics/default_display_configuration_policy.h>
 #include <mir/graphics/kms/drm_mode_resources.h>
 #include <mir/graphics/kms_framebuffer.h>
 #include <mir/graphics/gamma_curves.h>
 #include <mir/test/doubles/mock_drm.h>
+#include <mir_test_framework/udev_environment.h>
 
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
@@ -108,6 +112,7 @@ public:
     static constexpr uint32_t connector_id{30};
     static constexpr uint32_t encoder_id{20};
     static constexpr uint32_t crtc_id{10};
+    static constexpr int saved_crtc_connector_count{1};
     static constexpr uint32_t plane_id{40};
     // FakePlaneProperties uses the plane ID as its IN_FORMATS blob ID
     static constexpr uint32_t plane_formats_blob_id{plane_id};
@@ -993,4 +998,93 @@ TEST_F(AtomicKMSMixedPresentationTest, failing_full_scene_page_flip_then_setting
             mtd::AtomicRequestWith(Eq(set_crtc_disabling_the_overlay(*this))),
             DRM_MODE_ATOMIC_ALLOW_MODESET));
     EXPECT_TRUE(output_under_test->set_crtc(StubFramebuffer{primary_framebuffer_id}));
+}
+
+namespace
+{
+class AtomicKMSDisplayTest : public AtomicKMSMixedPresentationTest
+{
+public:
+    auto make_display() -> std::unique_ptr<mga::Display>
+    {
+        std::shared_ptr<struct gbm_device> const no_gbm{};
+        std::shared_ptr<mga::GbmQuirks> const no_quirks{};
+        return std::make_unique<mga::Display>(
+            std::move(drm_fd),
+            no_gbm,
+            mga::BypassOption::allowed,
+            std::make_shared<mg::CloneDisplayConfigurationPolicy>(),
+            mir::report::null_display_report(),
+            no_quirks);
+    }
+
+    auto kms_output(mga::Display& display) -> std::shared_ptr<mga::KMSOutput>
+    {
+        auto const conf = display.configuration();
+        auto const& kms_conf = dynamic_cast<mga::RealKMSDisplayConfiguration const&>(*conf);
+        return kms_conf.get_output_for(mg::DisplayConfigurationOutputId{1});
+    }
+
+    mir_test_framework::UdevEnvironment devices;
+};
+}
+
+TEST_F(AtomicKMSDisplayTest, pause_disables_the_output_and_its_overlay)
+{
+    add_overlay_plane(legal_overlay);
+    auto display = make_display();
+    auto output_under_test = kms_output(*display);
+    auto const overlay_weak = present_tracked_overlay(*output_under_test);
+
+    expect_modeset_commit(with_overlay_disabled(disabled_properties()), commit_success);
+
+    display->pause();
+
+    EXPECT_THAT(output_under_test->plane_capabilities(), IsNull());
+    EXPECT_TRUE(overlay_weak.expired());
+}
+
+TEST_F(AtomicKMSDisplayTest, failed_pause_keeps_the_overlay_until_resume_and_set_crtc)
+{
+    add_overlay_plane(legal_overlay);
+    auto display = make_display();
+    auto output_under_test = kms_output(*display);
+    auto const overlay_weak = present_tracked_overlay(*output_under_test);
+
+    expect_modeset_commit(with_overlay_disabled(disabled_properties()), -EACCES);
+
+    display->pause();
+    EXPECT_THAT(output_under_test->plane_capabilities(), IsNull());
+    EXPECT_FALSE(overlay_weak.expired());
+
+    Mock::VerifyAndClearExpectations(&mock_drm);
+
+    // Resume schedules a modeset; the next full-scene set_crtc retires the retained overlay and
+    // rediscovers the plane capabilities.
+    display->resume();
+    EXPECT_FALSE(overlay_weak.expired());
+
+    EXPECT_CALL(mock_drm, drmModeGetPropertyBlob(_, plane_formats_blob_id)).Times(1);
+    EXPECT_CALL(mock_drm, drmModeGetPropertyBlob(_, legal_overlay.id)).Times(1);
+    expect_modeset_commit(set_crtc_disabling_the_overlay(*this), commit_success);
+
+    EXPECT_TRUE(output_under_test->set_crtc(StubFramebuffer{primary_framebuffer_id}));
+    EXPECT_THAT(output_under_test->plane_capabilities(), NotNull());
+    EXPECT_TRUE(overlay_weak.expired());
+}
+
+TEST_F(AtomicKMSMixedPresentationTest, teardown_disables_the_overlay_before_restoring_the_saved_crtc)
+{
+    add_overlay_plane(legal_overlay);
+    auto output_under_test = output();
+    ASSERT_TRUE(output_under_test->page_flip(mixed_state(legal_overlay.id)));
+
+    InSequence sequence;
+    expect_modeset_commit(with_overlay_disabled({}), commit_success);
+    EXPECT_CALL(
+        mock_drm,
+        drmModeSetCrtc(
+            mtd::IsFdOfDevice(drm_device), crtc_id, _, _, _, _, saved_crtc_connector_count, _));
+
+    output_under_test.reset();
 }
