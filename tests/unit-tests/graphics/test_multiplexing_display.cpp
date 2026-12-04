@@ -959,40 +959,25 @@ TEST(MultiplexingDisplay, when_additional_cards_exist_their_outputs_are_numbered
 
 TEST(MultiplexingDisplay, preserves_logical_group_id_when_cloning_configuration)
 {
-    DisplayConfigurationOutputGenerator gen;
-    auto output = gen.generate_output(mg::DisplayConfigurationCardId{1});
-
-    std::vector<std::unique_ptr<mg::Display>> displays;
+    auto const output = DisplayConfigurationOutputGenerator{}.generate_output(mg::DisplayConfigurationCardId{1});
     auto display = std::make_unique<NiceMock<mtd::MockDisplay>>();
-
     ON_CALL(*display, configuration())
         .WillByDefault(
             [output]()
-            {
-                return std::make_unique<mtd::StubDisplayConfig>(
-                    std::vector<mg::DisplayConfigurationOutput>{output});
-            });
+            { return std::make_unique<mtd::StubDisplayConfig>(std::vector<mg::DisplayConfigurationOutput>{output}); });
 
+    std::vector<std::unique_ptr<mg::Display>> displays;
     displays.push_back(std::move(display));
-
     mtd::NullDisplayConfigurationPolicy policy;
     mg::MultiplexingDisplay multiplexing_display{std::move(displays), policy};
 
     auto conf = multiplexing_display.configuration();
-
-    conf->for_each_output(
-        [](mg::UserDisplayConfigurationOutput& output)
-        {
-            output.logical_group_id = mg::DisplayConfigurationLogicalGroupId{42};
-        });
+    conf->for_each_output([](mg::UserDisplayConfigurationOutput& output)
+                          { output.logical_group_id = mg::DisplayConfigurationLogicalGroupId{42}; });
 
     auto cloned_conf = conf->clone();
 
     cloned_conf->for_each_output(
         [](mg::DisplayConfigurationOutput const& output)
-        {
-            EXPECT_THAT(
-                output.logical_group_id,
-                Eq(mg::DisplayConfigurationLogicalGroupId{42}));
-        });
+        { EXPECT_THAT(output.logical_group_id, Eq(mg::DisplayConfigurationLogicalGroupId{42})); });
 }
