@@ -27,6 +27,15 @@ namespace mtd = mir::test::doubles;
 
 using namespace ::testing;
 
+TEST(DefaultServerConfiguration, requires_explicit_window_manager)
+{
+    mir::DefaultServerConfiguration config{std::make_shared<NiceMock<mtd::MockConfiguration>>()};
+
+    EXPECT_THAT(
+        [&] { config.the_window_manager_builder(); },
+        ThrowsMessage<std::logic_error>(StrEq("A window manager must be explicitly configured")));
+}
+
 namespace
 {
 
