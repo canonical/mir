@@ -35,7 +35,7 @@
 %global mirplatforminput_sover 11
 
 Name:           mir
-Version:        2.33.0
+Version:        2.33.0~dev
 Release:        0%{?dist}
 Summary:        Next generation Wayland display server toolkit
 
