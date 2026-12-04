@@ -68,7 +68,9 @@ mga::DisplaySink::DisplaySink(
     std::shared_ptr<KMSOutput> output,
     geom::Rectangle const& area,
     glm::mat2 const& transformation,
-    std::shared_ptr<GbmQuirks> const& gbm_quirks)
+    std::shared_ptr<GbmQuirks> const& gbm_quirks,
+    size_t kms_mode_index,
+    CrtcAssignment assignment)
     : DmaBufDisplayAllocator(gbm, drm_fd),
       gbm{std::move(gbm)},
       listener(listener),
@@ -80,6 +82,12 @@ mga::DisplaySink::DisplaySink(
       gbm_quirks{gbm_quirks},
       bypass_option{bypass_option}
 {
+    this->output->configure(
+        {0, 0},
+        kms_mode_index,
+        std::move(assignment.crtc),
+        std::move(assignment.plane));
+
     listener->report_successful_setup_of_native_resources();
 
     if (this->output->has_crtc_mismatch())
@@ -541,6 +549,11 @@ void mga::DisplaySink::schedule_set_crtc()
 auto mga::DisplaySink::drm_fd() const -> mir::Fd
 {
     return mir::Fd{mir::IntOwnedFd{output->drm_fd()}};
+}
+
+auto mga::DisplaySink::connector_id() const -> uint32_t
+{
+    return output->id();
 }
 
 auto mga::DisplaySink::gbm_device() const -> std::shared_ptr<struct gbm_device>
