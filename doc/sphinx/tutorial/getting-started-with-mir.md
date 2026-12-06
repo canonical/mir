@@ -71,6 +71,30 @@ The compositor should appear across your outputs.
 Note: Mir supports NVIDIA graphics cards but they can cause stability issues due
 to quirks on the driver side.
 
+### Pin compositing on hybrid Intel and NVIDIA systems
+
+Mir 2.28 and later provide an opt-in workaround for warped windows on hybrid
+Intel + NVIDIA systems. First start the compositor normally and find the
+`Selected rendering driver` lines in its startup log. The final field identifies
+the kernel driver and DRM render node for each GPU, for example:
+
+```text
+Selected rendering driver: ... for device (i915: /dev/dri/renderD128)
+```
+
+Use the render node associated with the Intel driver (`i915`, or `xe` on newer
+Intel platforms), then set `MIR_PIN_COMPOSITING_TO` when starting the Mir server.
+For example, with `miral-app`:
+
+```sh
+MIR_PIN_COMPOSITING_TO=/dev/dri/renderD128 miral-app
+```
+
+Replace `/dev/dri/renderD128` with the node from your startup log. This forces
+compositing onto the selected GPU. Displays connected to another GPU may require
+a CPU copy, which can reduce performance and increase power consumption. Leave
+the variable unset unless you need this workaround.
+
 ## Run clients
 
 Whether you're running Mir nested in your current session or from a virtual
