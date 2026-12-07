@@ -337,6 +337,11 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/miral-shell.desktop
 * Thu Nov 26 2026 Mir CI Bot <mir-ci-bot@canonical.com> - 2.33.0~dev-1
 - Begin development for 2.33.0 release
 
+    - Update README to highlight Office Hours and provide examples of downstream projects
+      [#5381](https://github.com/canonical/mir/pull/5381)
+    - doc: update documentation on use of privileged Wayland extensions
+      [#5289](https://github.com/canonical/mir/pull/5289)
+
 
 * Wed Nov 04 2026 Mir CI Bot <mir-ci-bot@canonical.com> - 2.31.0-1
 - New upstream release 2.31.0
