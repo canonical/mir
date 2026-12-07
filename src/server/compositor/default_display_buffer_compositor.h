@@ -59,6 +59,7 @@ private:
     std::shared_ptr<graphics::OutputFilter> const output_filter;
     std::unique_ptr<graphics::RenderingProvider::FramebufferProvider> const fb_provider;
     std::shared_ptr<compositor::CompositorReport> const report;
+    bool const overlay_composition_enabled;
     bool completed_first_render = false;
 };
 
