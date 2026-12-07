@@ -841,6 +841,28 @@ TEST_F(AtomicDisplaySinkTest, overlay_rejects_a_mixed_state_while_a_modeset_is_p
     EXPECT_FALSE(sink->overlay({legal_primary(), client_element(make_client_framebuffer())}));
 }
 
+TEST_F(AtomicDisplaySinkTest, failed_set_crtc_keeps_the_modeset_gate)
+{
+    auto const framebuffer = std::make_shared<NiceMock<mt::MockKMSFramebuffer>>();
+    auto const candidate = make_candidate(display_area);
+
+    sink->schedule_set_crtc();
+    EXPECT_FALSE(sink->plan_presentation({candidate}));
+
+    EXPECT_CALL(*output, set_crtc(Ref(*framebuffer)))
+        .WillOnce(Return(false))
+        .WillOnce(Return(true));
+
+    ASSERT_TRUE(sink->overlay({fullscreen_element(framebuffer)}));
+    EXPECT_FALSE(sink->post());
+    EXPECT_FALSE(sink->plan_presentation({candidate}));
+    EXPECT_FALSE(sink->overlay({legal_primary(), client_element(make_client_framebuffer())}));
+
+    ASSERT_TRUE(sink->overlay({fullscreen_element(framebuffer)}));
+    EXPECT_TRUE(sink->post());
+    EXPECT_TRUE(sink->plan_presentation({candidate}));
+}
+
 TEST_F(AtomicDisplaySinkTest, post_page_flips_an_accepted_mixed_state_until_the_client_is_replaced)
 {
     auto const primary_fb = std::make_shared<NiceMock<mt::MockKMSFramebuffer>>();
