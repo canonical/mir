@@ -210,6 +210,11 @@ auto promotable_plane(
     return find_legal_overlay_plane(capabilities, format_modifier);
 }
 
+auto has_explicit_modifier(std::optional<uint64_t> const& modifier) -> bool
+{
+    return modifier && *modifier != DRM_FORMAT_MOD_INVALID;
+}
+
 auto is_overlay_eligible(mg::Renderable const& renderable, mga::CrtcPlaneCapabilities const& capabilities) -> bool
 {
     if (!is_directly_scannable(renderable))
@@ -226,7 +231,7 @@ auto is_overlay_eligible(mg::Renderable const& renderable, mga::CrtcPlaneCapabil
     }
 
     auto const modifier = dmabuf->modifier();
-    return modifier && *modifier != DRM_FORMAT_MOD_INVALID &&
+    return has_explicit_modifier(modifier) &&
         promotable_plane(capabilities, mga::FormatModifier{dmabuf->format(), *modifier}, dmabuf->layout()) &&
         renderable.src_bounds() == geom::RectangleD{{0, 0}, dmabuf->size()} &&
         renderable.screen_position().size == dmabuf->size();
@@ -727,6 +732,14 @@ auto mga::DmaBufDisplayAllocator::framebuffer_for(std::shared_ptr<DMABufBuffer> 
 
     buffer->on_consumed();
 
+    if (auto const modifier = buffer->modifier(); has_explicit_modifier(modifier))
+    {
+        return std::make_unique<DirectScanoutFramebuffer>(
+            std::move(fb_id),
+            buffer->size(),
+            mga::FormatModifier{buffer->format(), *modifier},
+            buffer->layout());
+    }
     return std::make_unique<AtomicKmsFbHandle>(fb_id, buffer->size());
 }
 

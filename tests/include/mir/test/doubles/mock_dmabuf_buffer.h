@@ -23,6 +23,7 @@
 #include <mir/geometry/size.h>
 
 #include <drm_fourcc.h>
+#include <gmock/gmock.h>
 
 #include <cstdint>
 #include <optional>
@@ -60,6 +61,14 @@ struct StubDMABufBuffer : graphics::DMABufBuffer
     std::vector<PlaneDescriptor> planes_;
     graphics::gl::Texture::Layout layout_;
     geometry::Size size_;
+};
+
+class MockDMABufBuffer : public StubDMABufBuffer
+{
+public:
+    using StubDMABufBuffer::StubDMABufBuffer;
+
+    MOCK_METHOD(void, on_consumed, (), (override));
 };
 
 }

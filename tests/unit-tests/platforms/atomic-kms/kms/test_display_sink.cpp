@@ -56,6 +56,7 @@ namespace geom = mir::geometry;
 namespace mt = mir::test;
 namespace mtd = mir::test::doubles;
 
+using mir::test::doubles::MockDMABufBuffer;
 using mir::test::doubles::StubDMABufBuffer;
 
 using namespace testing;
@@ -265,9 +266,9 @@ protected:
             .WillByDefault(DoAll(SetArgPointee<8>(client_fb_id), Return(0)));
     }
 
-    auto make_buffer() -> std::shared_ptr<StubDMABufBuffer>
+    auto make_buffer() -> std::shared_ptr<NiceMock<MockDMABufBuffer>>
     {
-        auto buffer = std::make_shared<StubDMABufBuffer>(
+        auto buffer = std::make_shared<NiceMock<MockDMABufBuffer>>(
             client_size,
             mg::DRMFormat{DRM_FORMAT_NV12},
             DRM_FORMAT_MOD_LINEAR,
@@ -996,3 +997,52 @@ TEST_F(BypassProhibitedAtomicDisplaySinkTest, no_presentation_plan)
     auto candidate = make_candidate(display_area);
     EXPECT_FALSE(sink->plan_presentation({candidate}));
 }
+
+TEST_F(DmaBufImportTest, explicit_modifier_is_imported_as_a_direct_scanout_framebuffer)
+{
+    auto const buffer = make_buffer();
+    buffer->layout_ = mg::gl::Texture::Layout::TopRowFirst;
+    EXPECT_CALL(*buffer, on_consumed()).Times(1);
+
+    auto const framebuffer = allocator.framebuffer_for(buffer);
+
+    auto const* const direct_fb = dynamic_cast<mga::DirectScanoutFramebuffer*>(framebuffer.get());
+    ASSERT_THAT(direct_fb, NotNull());
+    EXPECT_THAT(direct_fb->format_modifier(), Eq(mga::FormatModifier{DRM_FORMAT_NV12, supported_modifier}));
+    EXPECT_THAT(direct_fb->layout(), Eq(mg::gl::Texture::Layout::TopRowFirst));
+}
+
+struct NonExplicitModifierCase
+{
+    std::string_view name;
+    std::optional<uint64_t> modifier;
+};
+
+class NonExplicitModifierDmaBufImportTest :
+    public DmaBufImportTest,
+    public testing::WithParamInterface<NonExplicitModifierCase>
+{
+};
+
+TEST_P(NonExplicitModifierDmaBufImportTest, non_explicit_modifier_is_imported_as_plain_framebuffer_and_consumed)
+{
+    auto const buffer = make_buffer();
+    buffer->modifier_ = GetParam().modifier;
+    EXPECT_CALL(*buffer, on_consumed()).Times(1);
+
+    auto const framebuffer = allocator.framebuffer_for(buffer);
+
+    ASSERT_THAT(framebuffer, NotNull());
+    EXPECT_THAT(dynamic_cast<mga::DirectScanoutFramebuffer*>(framebuffer.get()), IsNull());
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    NonExplicitModifiers,
+    NonExplicitModifierDmaBufImportTest,
+    Values(
+        NonExplicitModifierCase{.name = "implicit_modifier", .modifier = std::nullopt},
+        NonExplicitModifierCase{.name = "invalid_modifier", .modifier = DRM_FORMAT_MOD_INVALID}),
+    [](TestParamInfo<NonExplicitModifierCase> const& info)
+    {
+        return std::string{info.param.name};
+    });
