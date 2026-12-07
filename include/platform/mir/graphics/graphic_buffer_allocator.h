@@ -93,7 +93,8 @@ public:
      * The linux-dmabuf client buffer support this allocator offers, if any.
      *
      * The platform decides which client buffer types it supports; the Wayland frontend
-     * only offers zwp_linux_dmabuf_v1 to clients when this is non-null.
+     * only offers zwp_linux_dmabuf_v1 to clients when this is non-null, and delegates the
+     * protocol implementation to it.
      *
      * \return the platform's linux-dmabuf support, or nullptr if it has none
      */

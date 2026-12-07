@@ -23,7 +23,6 @@
 #include "wp_viewporter.h"
 #include "wp_fractional_scale_v1.h"
 #include "linux_drm_syncobj.h"
-#include "zwp_linux_dmabuf_v1.h"
 #include "idle_inhibit_v1.h"
 #include "server_decoration_manager.h"
 #include "zwp_pointer_constraints_v1.h"
@@ -60,6 +59,7 @@
 
 #include "wayland_rs/src/ffi.rs.h"
 #include "wayland_client_registry.h"
+#include "protocol_error.h"
 
 #include <mir/graphics/graphic_buffer_allocator.h>
 #include <mir/graphics/linux_dmabuf.h>
@@ -374,9 +374,14 @@ auto mf::WaylandGlobalFactory::create_zwp_linux_dmabuf_v1(rust::Box<wayland::Way
     if (!resolved)
         throw std::logic_error{"create_zwp_linux_dmabuf_v1 called for an unregistered client"};
     if (!linux_dmabuf)
-        throw std::logic_error{"create_zwp_linux_dmabuf_v1 called without platform linux-dmabuf support"};
+    {
+        // The global is hidden from clients (see can_view) when the graphics platform doesn't
+        // provide linux-dmabuf, so a client shouldn't be able to bind it. Refuse it if one does.
+        throw mw::ProtocolError{
+            object_id, 0, "zwp_linux_dmabuf_v1 is not supported by the graphics platform"};
+    }
 
-    return std::make_shared<mf::LinuxDmabufV1>(resolved, std::move(instance), object_id, linux_dmabuf);
+    return linux_dmabuf->create_instance(resolved, std::move(instance), object_id);
 }
 
 auto mf::WaylandGlobalFactory::create_wp_linux_drm_syncobj_manager_v1(rust::Box<wayland::WaylandClient> client, rust::Box<wayland::LinuxDrmSyncobjManagerV1Middleware> instance, uint32_t object_id) -> std::shared_ptr<wayland::LinuxDrmSyncobjManagerV1>

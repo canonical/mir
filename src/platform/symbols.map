@@ -58,6 +58,8 @@ MIR_PLATFORM_2.32 {
     mir::graphics::FramebufferDeleter::operator*;
     mir::graphics::LinuxDmaBuf::?LinuxDmaBuf*;
     mir::graphics::LinuxDmaBuf::LinuxDmaBuf*;
+    mir::graphics::LinuxDmaBuf::buffer_from_wayland_buffer*;
+    mir::graphics::LinuxDmaBuf::create_instance*;
     mir::graphics::LinuxDmaBuf::formats*;
     mir::graphics::LinuxDmaBuf::import*;
     mir::graphics::LinuxDmaBuf::main_device*;

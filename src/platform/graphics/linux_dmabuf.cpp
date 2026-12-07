@@ -36,8 +36,16 @@
 #include <mir/renderer/gl/context.h>
 #include <mir/renderer/sw/pixel_source.h>
 
+#include "client.h"
+#include "linux_dmabuf_v1.h"
+#include "protocol_error.h"
+#include "wayland.h"
+#include "wayland_rs/src/ffi.rs.h"
+
 #include <EGL/egl.h>
+#include <array>
 #include <cstdint>
+#include <cstring>
 #include <future>
 #include <stdexcept>
 #include <sys/ioctl.h>
@@ -54,11 +62,13 @@
 #include <utility>
 #include <algorithm>
 #include <drm_fourcc.h>
+#include <unistd.h>
 
 namespace mg = mir::graphics;
 namespace mgc = mg::common;
 namespace geom = mir::geometry;
 namespace mrs = mir::renderer::software;
+namespace mw = mir::wayland;
 
 class mg::DmaBufFormatDescriptors
 {
@@ -1103,4 +1113,402 @@ auto mg::LinuxDmaBuf::import(
         [this]() { import_context->release_current(); });
 
     return provider->import_dma_buf(dma_buf, std::move(on_consumed), std::move(on_release));
+}
+
+namespace
+{
+/* EGL_EXT_image_dma_buf_import allows up to 3 planes, and
+ * EGL_EXT_image_dma_buf_import_modifiers adds an extra plane.
+ */
+auto constexpr max_planes = 4;
+
+/// A wl_buffer created through zwp_linux_buffer_params_v1, describing the client's dma-buf planes
+class LinuxDmaBufBuffer : public mw::Buffer, public mg::DMABufBuffer
+{
+public:
+    LinuxDmaBufBuffer(
+        std::shared_ptr<mw::Client> client,
+        rust::Box<mw::BufferMiddleware> instance,
+        uint32_t object_id,
+        std::shared_ptr<mg::LinuxDmaBuf> dmabuf,
+        geom::Size size,
+        mg::DRMFormat format,
+        uint32_t flags,
+        uint64_t modifier,
+        std::vector<PlaneInfo> planes)
+        : mw::Buffer(std::move(client), std::move(instance), object_id),
+          dmabuf_{std::move(dmabuf)},
+          size_{size},
+          format_{format},
+          flags{flags},
+          modifier_{modifier},
+          planes_{std::move(planes)}
+    {
+    }
+
+    auto dmabuf() const -> mg::LinuxDmaBuf const*
+    {
+        return dmabuf_.get();
+    }
+
+    auto size() const -> geom::Size override
+    {
+        return size_;
+    }
+
+    auto layout() const -> mg::gl::Texture::Layout override
+    {
+        if (flags & mw::LinuxBufferParamsV1::Flags::y_invert)
+            return mg::gl::Texture::Layout::TopRowFirst;
+        return mg::gl::Texture::Layout::GL;
+    }
+
+    auto format() const -> mg::DRMFormat override
+    {
+        return format_;
+    }
+
+    auto modifier() const -> std::optional<uint64_t> override
+    {
+        return modifier_;
+    }
+
+    auto planes() const -> std::vector<PlaneInfo> const& override
+    {
+        return planes_;
+    }
+
+private:
+    std::shared_ptr<mg::LinuxDmaBuf> const dmabuf_;
+    geom::Size const size_;
+    mg::DRMFormat const format_;
+    uint32_t const flags;
+    uint64_t const modifier_;
+    std::vector<PlaneInfo> const planes_;
+};
+
+/// Accumulates plane parameters and mints wl_buffers (zwp_linux_buffer_params_v1)
+class LinuxBufferParamsV1 : public mw::LinuxBufferParamsV1
+{
+public:
+    LinuxBufferParamsV1(
+        std::shared_ptr<mw::Client> client,
+        rust::Box<mw::LinuxBufferParamsV1Middleware> instance,
+        uint32_t object_id,
+        std::shared_ptr<mg::LinuxDmaBuf> dmabuf)
+        : mw::LinuxBufferParamsV1(std::move(client), std::move(instance), object_id),
+          planes{},
+          consumed{false},
+          dmabuf{std::move(dmabuf)}
+    {
+    }
+
+    void add(
+        int32_t fd,
+        uint32_t plane_idx,
+        uint32_t offset,
+        uint32_t stride,
+        uint32_t modifier_hi,
+        uint32_t modifier_lo) override
+    {
+        // The fd is borrowed for the duration of this call; take our own copy.
+        mir::Fd owned_fd{::dup(fd)};
+
+        if (consumed)
+            throw mw::ProtocolError{
+                object_id(), Error::already_used, "Params already used to create a buffer"};
+
+        if (plane_idx >= planes.size())
+            throw mw::ProtocolError{
+                object_id(), Error::plane_idx,
+                "Plane index %u higher than maximum number of planes, %zu",
+                plane_idx, planes.size()};
+
+        if (planes[plane_idx].dma_buf != mir::Fd::invalid)
+            throw mw::ProtocolError{
+                object_id(), Error::plane_set, "Plane %u already has a dmabuf", plane_idx};
+
+        planes[plane_idx].dma_buf = std::move(owned_fd);
+        planes[plane_idx].offset = offset;
+        planes[plane_idx].stride = stride;
+
+        auto const new_modifier = (static_cast<uint64_t>(modifier_hi) << 32) | modifier_lo;
+        if (modifier)
+        {
+            if (*modifier != new_modifier)
+                throw mw::ProtocolError{
+                    object_id(), Error::invalid_format,
+                    "Modifier for plane %u doesn't match previously set modifier -"
+                    " all planes must use the same modifier", plane_idx};
+        }
+        else
+        {
+            modifier = new_modifier;
+        }
+    }
+
+    void create(int32_t width, int32_t height, uint32_t format, uint32_t flags) override
+    {
+        auto plane_infos = validate_and_collect_planes();
+        validate_params(width, height, format, flags);
+        consumed = true;
+
+        mg::DRMFormat const drm_format{format};
+        std::shared_ptr<LinuxDmaBufBuffer> created;
+        // Ownership of the newly-created wl_buffer passes to the Rust server.
+        mw::create_wl_buffer(
+            *client->raw_client(), 1,
+            [&](rust::Box<mw::BufferMiddleware> box, uint32_t buffer_object_id)
+                -> std::shared_ptr<mw::Buffer>
+            {
+                created = std::make_shared<LinuxDmaBufBuffer>(
+                    client, std::move(box), buffer_object_id, dmabuf,
+                    geom::Size{width, height}, drm_format, flags, modifier.value(), plane_infos);
+                return created;
+            });
+
+        try
+        {
+            // We don't need to keep it around, but we do need to ensure that we *can*
+            // create a Buffer from this dma-buf.
+            dmabuf->validate_import(*created);
+            send_created_event(created->get_box());
+        }
+        catch (std::system_error const& err)
+        {
+            if (err.code().category() != mg::egl_category())
+                throw;
+            mir::log_debug("Failed to import client dmabufs: %s", err.what());
+            send_failed_event();
+        }
+    }
+
+    auto create_immed(
+        int32_t width, int32_t height, uint32_t format, uint32_t flags,
+        rust::Box<mw::BufferMiddleware> child_instance,
+        uint32_t child_object_id) -> std::shared_ptr<mw::Buffer> override
+    {
+        auto plane_infos = validate_and_collect_planes();
+        validate_params(width, height, format, flags);
+        consumed = true;
+
+        mg::DRMFormat const drm_format{format};
+        auto buffer = std::make_shared<LinuxDmaBufBuffer>(
+            client, std::move(child_instance), child_object_id, dmabuf,
+            geom::Size{width, height}, drm_format, flags, modifier.value(), std::move(plane_infos));
+
+        try
+        {
+            // We don't need to keep it around, but we do need to ensure that we *can*
+            // create a Buffer from this dma-buf.
+            dmabuf->validate_import(*buffer);
+        }
+        catch (std::system_error const& err)
+        {
+            if (err.code().category() != mg::egl_category())
+                throw;
+            /* The protocol gives implementations the choice of sending an invalid_wl_buffer
+             * protocol error and disconnecting the client here, or sending a failed() event
+             * and not disconnecting the client. Both Weston and GNOME Shell choose to
+             * disconnect; follow their lead.
+             */
+            throw mw::ProtocolError{
+                object_id(), Error::invalid_wl_buffer, "Failed to import dmabuf: %s", err.what()};
+        }
+
+        return buffer;
+    }
+
+private:
+    std::array<PlaneInfo, max_planes> planes;
+    std::optional<uint64_t> modifier;
+    bool consumed;
+    std::shared_ptr<mg::LinuxDmaBuf> const dmabuf;
+
+    void validate_params(int32_t width, int32_t height, uint32_t format, uint32_t /*flags*/)
+    {
+        if (width < 1 || height < 1)
+            throw mw::ProtocolError{
+                object_id(), Error::invalid_dimensions,
+                "Width %i or height %i invalid; both must be >= 1!", width, height};
+
+        if (!dmabuf->supports(mg::DRMFormat{format}, modifier.value()))
+            throw mw::ProtocolError{
+                object_id(), Error::invalid_format,
+                "Client requested unsupported format/modifier combination %s/%s",
+                mg::DRMFormat{format}.name(),
+                mg::drm_modifier_to_string(modifier.value()).c_str()};
+    }
+
+    auto validate_and_collect_planes() -> std::vector<PlaneInfo>
+    {
+        if (consumed)
+            throw mw::ProtocolError{
+                object_id(), Error::already_used, "Params already used to create a buffer"};
+
+        auto const plane_count = std::count_if(
+            planes.begin(), planes.end(),
+            [](auto const& plane) { return plane.dma_buf != mir::Fd::invalid; });
+
+        if (plane_count == 0)
+            throw mw::ProtocolError{
+                object_id(), Error::incomplete, "No dmabuf has been added to the params"};
+
+        for (auto i = 0; i != plane_count; ++i)
+        {
+            if (planes[i].dma_buf == mir::Fd::invalid)
+                throw mw::ProtocolError{
+                    object_id(), Error::incomplete, "Missing dmabuf for plane %u", i};
+        }
+
+        return {planes.cbegin(), planes.cbegin() + plane_count};
+    }
+};
+
+/// Sends the format/modifier feedback table (zwp_linux_dmabuf_feedback_v1)
+class LinuxDmabufFeedbackV1 : public mw::LinuxDmabufFeedbackV1
+{
+public:
+    LinuxDmabufFeedbackV1(
+        std::shared_ptr<mw::Client> client,
+        rust::Box<mw::LinuxDmabufFeedbackV1Middleware> instance,
+        uint32_t object_id,
+        mg::LinuxDmaBuf const& dmabuf)
+        : mw::LinuxDmabufFeedbackV1(std::move(client), std::move(instance), object_id)
+    {
+        struct FormatTableEntry
+        {
+            uint32_t format;
+            uint32_t padding; /* unused */
+            uint64_t modifier;
+        };
+
+        auto const& format_modifiers = dmabuf.formats();
+        size_t format_table_length = 0;
+        for (auto const& [format, modifiers] : format_modifiers)
+            format_table_length += modifiers.size();
+
+        mir::AnonymousShmFile shm_buffer{format_table_length * sizeof(FormatTableEntry)};
+        auto* const data = static_cast<FormatTableEntry*>(shm_buffer.base_ptr());
+        size_t k = 0;
+        for (auto const& [format, modifiers] : format_modifiers)
+        {
+            for (auto const modifier : modifiers)
+            {
+                data[k].format = static_cast<uint32_t>(format);
+                data[k].padding = 0;
+                data[k].modifier = modifier;
+                ++k;
+            }
+        }
+
+        // The fd is only borrowed for the duration of the send; the AnonymousShmFile
+        // stays alive for the whole constructor.
+        send_format_table_event(shm_buffer.fd(), format_table_length * sizeof(FormatTableEntry));
+
+        auto const devnum = dmabuf.main_device();
+        std::vector<uint8_t> device_bytes(sizeof(devnum));
+        std::memcpy(device_bytes.data(), &devnum, sizeof(devnum));
+        send_main_device_event(device_bytes);
+
+        // We only currently support one device, which accesses all formats.
+        send_tranche_target_device_event(device_bytes);
+        send_tranche_flags_event(0);
+
+        std::vector<uint8_t> indices;
+        indices.reserve(format_table_length * sizeof(uint16_t));
+        for (uint16_t i = 0; i < static_cast<uint16_t>(format_table_length); ++i)
+        {
+            auto const* const bytes = reinterpret_cast<uint8_t const*>(&i);
+            indices.insert(indices.end(), bytes, bytes + sizeof(uint16_t));
+        }
+        send_tranche_formats_event(indices);
+        send_tranche_done_event();
+
+        send_done_event();
+    }
+};
+
+/// A client's zwp_linux_dmabuf_v1 instance (one per bind)
+class LinuxDmabufV1 : public mw::LinuxDmabufV1
+{
+public:
+    LinuxDmabufV1(
+        std::shared_ptr<mw::Client> client,
+        rust::Box<mw::LinuxDmabufV1Middleware> instance,
+        uint32_t object_id,
+        std::shared_ptr<mg::LinuxDmaBuf> dmabuf)
+        : mw::LinuxDmabufV1(std::move(client), std::move(instance), object_id),
+          dmabuf{std::move(dmabuf)}
+    {
+        if (get_box()->version() < 4)
+            send_formats();
+    }
+
+    auto create_params(
+        rust::Box<mw::LinuxBufferParamsV1Middleware> child_instance,
+        uint32_t child_object_id) -> std::shared_ptr<mw::LinuxBufferParamsV1> override
+    {
+        return std::make_shared<LinuxBufferParamsV1>(
+            client, std::move(child_instance), child_object_id, dmabuf);
+    }
+
+    auto get_default_feedback(
+        rust::Box<mw::LinuxDmabufFeedbackV1Middleware> child_instance,
+        uint32_t child_object_id) -> std::shared_ptr<mw::LinuxDmabufFeedbackV1> override
+    {
+        return std::make_shared<LinuxDmabufFeedbackV1>(
+            client, std::move(child_instance), child_object_id, *dmabuf);
+    }
+
+    auto get_surface_feedback(
+        mw::Weak<mw::Surface> const& /*surface*/,
+        rust::Box<mw::LinuxDmabufFeedbackV1Middleware> child_instance,
+        uint32_t child_object_id) -> std::shared_ptr<mw::LinuxDmabufFeedbackV1> override
+    {
+        // We have the same feedback regardless of surface.
+        return std::make_shared<LinuxDmabufFeedbackV1>(
+            client, std::move(child_instance), child_object_id, *dmabuf);
+    }
+
+private:
+    void send_formats()
+    {
+        for (auto const& [format, modifiers] : dmabuf->formats())
+        {
+            send_format_event(static_cast<uint32_t>(format));
+            for (auto const modifier : modifiers)
+            {
+                send_modifier_event_if_supported(
+                    static_cast<uint32_t>(format),
+                    static_cast<uint32_t>(modifier >> 32),
+                    static_cast<uint32_t>(modifier & 0xFFFFFFFF));
+            }
+        }
+    }
+
+    std::shared_ptr<mg::LinuxDmaBuf> const dmabuf;
+};
+}
+
+auto mg::LinuxDmaBuf::create_instance(
+    std::shared_ptr<wayland::Client> client,
+    rust::Box<wayland::LinuxDmabufV1Middleware> instance,
+    uint32_t object_id) -> std::shared_ptr<wayland::LinuxDmabufV1>
+{
+    return std::make_shared<LinuxDmabufV1>(std::move(client), std::move(instance), object_id, shared_from_this());
+}
+
+auto mg::LinuxDmaBuf::buffer_from_wayland_buffer(
+    wayland::Weak<wayland::Buffer> const& buffer,
+    std::function<void()>&& on_consumed,
+    std::function<void()>&& on_release) -> std::shared_ptr<Buffer>
+{
+    auto const dmabuf_buffer = mw::Buffer::from<LinuxDmaBufBuffer>(buffer);
+    if (!dmabuf_buffer || dmabuf_buffer->dmabuf() != this)
+    {
+        return nullptr;
+    }
+
+    return import(*dmabuf_buffer, std::move(on_consumed), std::move(on_release));
 }

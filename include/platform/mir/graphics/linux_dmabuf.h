@@ -30,8 +30,27 @@
 #include <mir/graphics/drm_formats.h>
 #include <mir/graphics/egl_extensions.h>
 
+namespace rust
+{
+inline namespace cxxbridge1
+{
+template<typename T>
+class Box;
+}
+}
+
 namespace mir
 {
+namespace wayland
+{
+template<typename T>
+class Weak;
+class Buffer;
+class Client;
+class LinuxDmabufV1;
+class LinuxDmabufV1Middleware;
+}
+
 namespace renderer
 {
 namespace gl { class Context; }
@@ -95,11 +114,12 @@ private:
  * linux-dmabuf client buffer support offered by a graphics platform.
  *
  * A platform that can import linux-dmabuf client buffers constructs one of these and
- * offers it through GraphicBufferAllocator::linux_dmabuf(). The Wayland frontend only
- * advertises zwp_linux_dmabuf_v1 when the platform offers one, and routes all imports
- * of client dma-bufs through it.
+ * offers it through GraphicBufferAllocator::linux_dmabuf(). This implements the
+ * zwp_linux_dmabuf_v1 protocol: the Wayland frontend only advertises the global when the
+ * platform offers one, creates each client's instance through create_instance(), and
+ * imports committed linux-dmabuf wl_buffers through buffer_from_wayland_buffer().
  */
-class LinuxDmaBuf
+class LinuxDmaBuf : public std::enable_shared_from_this<LinuxDmaBuf>
 {
 public:
     struct FormatModifiers
@@ -139,6 +159,28 @@ public:
      */
     auto import(DMABufBuffer const& dma_buf, std::function<void()>&& on_consumed, std::function<void()>&& on_release)
         -> std::shared_ptr<Buffer>;
+
+    /**
+     * Create the zwp_linux_dmabuf_v1 instance for a client binding the global
+     *
+     * \note   Must be called on the Wayland thread
+     */
+    auto create_instance(
+        std::shared_ptr<wayland::Client> client,
+        rust::Box<wayland::LinuxDmabufV1Middleware> instance,
+        uint32_t object_id) -> std::shared_ptr<wayland::LinuxDmabufV1>;
+
+    /**
+     * Import a committed wl_buffer, if it is a linux-dmabuf buffer
+     *
+     * \return the imported buffer, or nullptr if \p buffer was not created through this
+     *         LinuxDmaBuf's zwp_linux_dmabuf_v1 implementation
+     * \note   Must be called on the Wayland thread
+     */
+    auto buffer_from_wayland_buffer(
+        wayland::Weak<wayland::Buffer> const& buffer,
+        std::function<void()>&& on_consumed,
+        std::function<void()>&& on_release) -> std::shared_ptr<Buffer>;
 
 private:
     std::shared_ptr<DMABufEGLProvider> const provider;

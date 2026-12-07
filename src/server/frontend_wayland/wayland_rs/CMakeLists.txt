@@ -15,7 +15,7 @@ if(EXISTS ${PROJECT_SOURCE_DIR}/Cargo.lock)
   set(wayland_rs_cargo_lock ${PROJECT_SOURCE_DIR}/Cargo.lock)
 endif()
 
-add_rust_cxx_library(mirwayland_rs
+add_rust_cxx_library(mirwayland_rs_archive
   CRATE wayland_rs
   CXX_BRIDGE_SOURCE_FILE src/ffi.rs
   DEPENDS
@@ -82,14 +82,51 @@ set(wayland_rs_generated_sources
 
 set_source_files_properties(${wayland_rs_generated_sources} PROPERTIES GENERATED TRUE)
 
-target_sources(mirwayland_rs-cxxbridge
-  PRIVATE
-    ${wayland_rs_generated_sources}
-    ${CMAKE_CURRENT_SOURCE_DIR}/wayland_rs_cpp/src/lifetime_tracker.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/wayland_rs_cpp/src/protocol_error.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/wayland_rs_cpp/src/wayland_client_registry.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/wayland_rs_cpp/src/wayland_executor.cpp
+# Both the graphics platforms (libmirplatform) and the frontend (libmirserver)
+# implement protocol objects, so the bindings - including their process-wide
+# Rust state, such as the object registry - must exist exactly once in the
+# process. Wrap the static archives in a shared library rather than linking them
+# into each consumer.
+#
+# The exported generated protocol classes are not ABI-stable, and libmirplatform
+# exposes them, so this library shares MIRPLATFORM_ABI: any ABI change here
+# requires a MIRPLATFORM_ABI bump, which also renames the package that ships it.
+set(MIRWAYLAND_RS_ABI ${MIRPLATFORM_ABI})
+set(symbol_map ${CMAKE_CURRENT_SOURCE_DIR}/symbols.map)
+
+add_library(mirwayland_rs SHARED
+  ${wayland_rs_generated_sources}
+  ${CMAKE_CURRENT_SOURCE_DIR}/wayland_rs_cpp/src/lifetime_tracker.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/wayland_rs_cpp/src/protocol_error.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/wayland_rs_cpp/src/wayland_client_registry.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/wayland_rs_cpp/src/wayland_executor.cpp
 )
+
+add_dependencies(mirwayland_rs mirwayland_rs_archive-rust-build)
+
+target_include_directories(mirwayland_rs
+  PUBLIC
+    $<TARGET_PROPERTY:mirwayland_rs_archive,INTERFACE_INCLUDE_DIRECTORIES>
+)
+
+# The cxxbridge shims are only referenced by consumers of the library, so they
+# must be pulled in whole; they in turn pull in what they need from the Rust archive.
+target_link_libraries(mirwayland_rs
+  PRIVATE
+    $<LINK_LIBRARY:WHOLE_ARCHIVE,mirwayland_rs_archive-cxxbridge>
+    mirwayland_rs_archive-rust
+)
+
+set_target_properties(
+  mirwayland_rs
+
+  PROPERTIES
+  SOVERSION ${MIRWAYLAND_RS_ABI}
+  LINK_FLAGS "-Wl,--version-script,${symbol_map}"
+  LINK_DEPENDS ${symbol_map}
+)
+
+install(TARGETS mirwayland_rs LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR} NAMELINK_SKIP)
 
 add_executable(
   mirwayland_rs-demo
@@ -105,5 +142,5 @@ target_link_libraries(mirwayland_rs-demo
   mirwayland_rs
   PkgConfig::WAYLAND_CLIENT)
 
-# The Rust static archive (via mirwayland_rs) is not a GCC LTO object.
-target_link_options(mirwayland_rs INTERFACE $<$<CXX_COMPILER_ID:GNU>:-fno-lto>)
+# The Rust static archive is not a GCC LTO object.
+target_link_options(mirwayland_rs PRIVATE $<$<CXX_COMPILER_ID:GNU>:-fno-lto>)

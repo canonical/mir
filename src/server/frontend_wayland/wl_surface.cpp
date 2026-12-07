@@ -25,7 +25,6 @@
 #include "wl_region.h"
 #include "shm.h"
 #include "linux_drm_syncobj.h"
-#include "zwp_linux_dmabuf_v1.h"
 
 #include "wayland.h"
 #include "weak.h"
@@ -40,6 +39,7 @@
 #include <mir/compositor/buffer_stream.h>
 #include <mir/executor.h>
 #include <mir/graphics/graphic_buffer_allocator.h>
+#include <mir/graphics/linux_dmabuf.h>
 #include <mir/scene/surface.h>
 #include <mir/shell/surface_specification.h>
 #include <mir/log.h>
@@ -56,6 +56,26 @@ namespace mf = mir::frontend;
 namespace geom = mir::geometry;
 namespace mw = mir::wayland;
 namespace msh = mir::shell;
+namespace mg = mir::graphics;
+
+namespace
+{
+/// Imports a zwp_linux_dmabuf_v1 wl_buffer via the graphics platform, or returns nullptr if the
+/// platform does not provide linux-dmabuf or `buffer` is not a linux-dmabuf buffer.
+/// The callbacks are copied so the caller's remain usable when nullptr is returned.
+auto import_linux_dmabuf(
+    mg::GraphicBufferAllocator& allocator,
+    mw::Weak<mw::Buffer> const& buffer,
+    std::function<void()> on_consumed,
+    std::function<void()> on_release) -> std::shared_ptr<mg::Buffer>
+{
+    if (auto const linux_dmabuf = allocator.linux_dmabuf())
+    {
+        return linux_dmabuf->buffer_from_wayland_buffer(buffer, std::move(on_consumed), std::move(on_release));
+    }
+    return nullptr;
+}
+}
 
 // One-shot fd-ready listener that resumes a fence-gated commit once the client's
 // acquire syncobj eventfd becomes readable. Owns the eventfd (calloop only borrows
@@ -681,11 +701,13 @@ void mf::WlSurface::commit(WlSurfaceState const& state)
                 foreign_buffer->add_listener(*this);
                 executor_send_frame_callbacks();
             }
-            else if (auto const dmabuf = mw::Buffer::from<LinuxDmaBufBuffer>(weak_buffer))
+            else if (auto dmabuf_buffer = import_linux_dmabuf(
+                *allocator,
+                weak_buffer,
+                executor_send_frame_callbacks,
+                release_buffer))
             {
-                current_buffer = dmabuf->import(
-                    std::move(executor_send_frame_callbacks),
-                    std::move(release_buffer));
+                current_buffer = std::move(dmabuf_buffer);
                 tracepoint(
                     mir_server_wayland,
                     hw_buffer_committed,
