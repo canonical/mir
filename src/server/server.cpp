@@ -582,7 +582,7 @@ FOREACH_OVERRIDE(MIR_SERVER_OVERRIDE)
 
 #undef MIR_SERVER_OVERRIDE
 
-void mir::Server::override_the_window_manager_builder(shell::WindowManagerBuilder const wmb)
+void mir::Server::set_window_manager_builder(shell::WindowManagerBuilder const wmb)
 {
     verify_setting_allowed(self->server_config);
     self->wmb = wmb;

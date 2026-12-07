@@ -46,7 +46,7 @@ mtf::HeadlessTest::HeadlessTest()
     add_to_environment("MIR_SERVER_ENABLE_KEY_REPEAT", "false");
     add_to_environment("MIR_SERVER_CONSOLE_PROVIDER", "none");
 
-    server.override_the_window_manager_builder([](mir::shell::FocusController*)
+    server.set_window_manager_builder([](mir::shell::FocusController*)
         {
             return std::make_shared<testing::NiceMock<mir::test::doubles::MockWindowManager>>();
         });

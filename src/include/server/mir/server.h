@@ -301,10 +301,9 @@ public:
     /// Sets an override functor for creating the shell.
     void override_the_shell(Builder<shell::Shell> const& wrapper);
 
-    /// Sets the functor for creating the window manager.
-    /// This must be configured when using the default shell.
-    /// MirAL's MirRunner configures a window manager automatically.
-    void override_the_window_manager_builder(shell::WindowManagerBuilder const wmb);
+    /// Sets the functor used to create the window manager.
+    /// The default shell requires a window manager to be configured.
+    void set_window_manager_builder(shell::WindowManagerBuilder const wmb);
 
     /// Sets an override functor for creating the application not responding detector.
     void override_the_application_not_responding_detector(

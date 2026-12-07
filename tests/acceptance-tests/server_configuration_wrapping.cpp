@@ -145,7 +145,7 @@ struct ServerConfigurationRepeatedWrapping : mir_test_framework::HeadlessTest
 
 TEST_F(WindowManagerConfiguration, requires_explicit_window_manager)
 {
-    server.override_the_window_manager_builder({});
+    server.set_window_manager_builder({});
     server.apply_settings();
 
     EXPECT_THAT(
@@ -156,7 +156,7 @@ TEST_F(WindowManagerConfiguration, requires_explicit_window_manager)
 TEST_F(WindowManagerConfiguration, uses_explicit_window_manager)
 {
     auto const window_manager = std::make_shared<NiceMock<mir::test::doubles::MockWindowManager>>();
-    server.override_the_window_manager_builder(
+    server.set_window_manager_builder(
         [window_manager](msh::FocusController* focus_controller)
         {
             EXPECT_THAT(focus_controller, NotNull());

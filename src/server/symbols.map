@@ -183,7 +183,6 @@ global:
     mir::Server::override_the_session_authorizer*;
     mir::Server::override_the_session_listener*;
     mir::Server::override_the_shell*;
-    mir::Server::override_the_window_manager_builder*;
     mir::Server::run*;
     mir::Server::run_on_wayland_display*;
     mir::Server::scene_surface_for_wayland_surface*;
@@ -195,6 +194,7 @@ global:
     mir::Server::set_the_decoration_strategy*;
     mir::Server::set_the_decoration_style*;
     mir::Server::set_wayland_extension_policy*;
+    mir::Server::set_window_manager_builder*;
     mir::Server::stop*;
     mir::Server::supported_pixel_formats*;
     mir::Server::the_accessibility_manager*;
