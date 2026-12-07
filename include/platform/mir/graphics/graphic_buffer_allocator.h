@@ -23,13 +23,8 @@
 #include <memory>
 #include <functional>
 
-struct wl_display;
-struct wl_resource;
-
 namespace mir
 {
-class Executor;
-
 namespace renderer::software { class RWMappable; }
 
 namespace graphics
@@ -57,32 +52,6 @@ public:
      * note: gbm-kms uses ShmBuffer, android uses ANW with software usage bits.
      */
     virtual std::shared_ptr<Buffer> alloc_software_buffer(geometry::Size size, MirPixelFormat) = 0;
-
-    /**
-     * Initialise the BufferAllocator for this Wayland display
-     *
-     * This should do whatever setup is required for client buffer submission. For example,
-     * initialising linux-dmabuf import support.
-     *
-     * \param display [in]          The Wayland display to initialise on
-     * \param wayland_executor [in] An Executor that spawns tasks on the event loop of display.
-     */
-    virtual void bind_display(wl_display* display, std::shared_ptr<Executor> wayland_executor) = 0;
-
-    /**
-     * Deinitialise the BufferAllocator for this Wayland display
-     *
-     * This should do whatever is required to clean up before the Wayland loop is stopped. For
-     * example, tearing down linux-dmabuf import support.
-     *
-     * \param display [in] The Wayland display to unbind from
-     */
-    virtual void unbind_display(wl_display* display) = 0;
-
-    virtual std::shared_ptr<Buffer> buffer_from_resource(
-        wl_resource* buffer,
-        std::function<void()>&& on_consumed,
-        std::function<void()>&& on_release) = 0;
 
     virtual auto buffer_from_shm(
         std::shared_ptr<renderer::software::RWMappable> shm_data,

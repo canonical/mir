@@ -29,7 +29,6 @@
 #include <mir/graphics/egl_error.h>
 #include <mir/graphics/display.h>
 #include <mir/renderer/gl/context.h>
-#include <mir/executor.h>
 #include <mir/renderer/gl/gl_surface.h>
 #include <mir/graphics/display_sink.h>
 #include "kms/egl_helper.h"
@@ -118,27 +117,6 @@ std::vector<MirPixelFormat> mgg::BufferAllocator::supported_pixel_formats()
     };
 
     return pixel_formats;
-}
-
-void mgg::BufferAllocator::bind_display(wl_display* /*display*/, std::shared_ptr<Executor> wayland_executor)
-{
-    // linux-dmabuf support is offered to the Wayland frontend through linux_dmabuf()
-    this->wayland_executor = std::move(wayland_executor);
-}
-
-void mgg::BufferAllocator::unbind_display(wl_display* /*display*/)
-{
-}
-
-std::shared_ptr<mg::Buffer> mgg::BufferAllocator::buffer_from_resource(
-    wl_resource* /*buffer*/,
-    std::function<void()>&& /*on_consumed*/,
-    std::function<void()>&& /*on_release*/)
-{
-    // linux-dmabuf buffers are imported through linux_dmabuf(); there is no
-    // wl_resource-based import path in the platform any more.
-    BOOST_THROW_EXCEPTION(std::runtime_error(
-        "Failed to import client buffer: not a linux-dmabuf buffer"));
 }
 
 auto mgg::BufferAllocator::buffer_from_shm(
