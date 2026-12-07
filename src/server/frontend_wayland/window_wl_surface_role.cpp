@@ -513,9 +513,9 @@ void mf::WindowWlSurfaceRole::surface_destroyed()
     }
     else
     {
-        // If the client has been destroyed, everything is getting cleaned up in an arbitrary order. Delete this so our
+        // If the client has been destroyed, everything is getting cleaned up in an arbitrary order. Destroy this so our
         // derived class doesn't end up using the now-defunct surface.
-        delete this;
+        destroy_role();
     }
 }
 

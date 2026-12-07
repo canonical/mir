@@ -15,6 +15,7 @@
  */
 
 #include "wayland_client.h"
+#include "wayland_rs/src/ffi.rs.h"
 
 #include <mir/scene/session.h>
 #include <mir/shell/shell.h>
@@ -40,7 +41,12 @@ mf::WaylandClient::~WaylandClient() { mark_being_destroyed(); }
 
 auto mf::WaylandClient::raw_client() const -> wayland::RawWlClient const& { return raw; }
 
-auto mf::WaylandClient::is_being_destroyed() const -> bool { return being_destroyed; }
+auto mf::WaylandClient::is_being_destroyed() const -> bool
+{
+    // The client's objects are destroyed as soon as it disconnects, before
+    // client_removed() is notified, so check the connection state too.
+    return being_destroyed || raw->is_disconnected();
+}
 
 auto mf::WaylandClient::client_session() const -> std::shared_ptr<ms::Session> { return session; }
 
