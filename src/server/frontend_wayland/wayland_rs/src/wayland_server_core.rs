@@ -27,7 +27,7 @@ use std::error;
 use std::option::Option;
 use std::os::fd::{AsRawFd, FromRawFd, RawFd};
 use std::os::unix::net::UnixStream;
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{mpsc, Arc, Condvar, Mutex};
 use wayland_server::{
     backend::{ClientData, ClientId, DisconnectReason},
     Display, DisplayHandle, ListeningSocket,
@@ -37,9 +37,39 @@ use wayland_server::{
 /// insertion into the running event loop.
 type PendingFdListener = (RawFd, Box<dyn FdReadyListener>);
 
+/// Where the event loop in [WaylandServer::run] is in its lifecycle.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LoopState {
+    /// `run` has not been entered yet.
+    NotStarted,
+    /// `run` is setting up or dispatching events.
+    Running,
+    /// `run` is parked by [WaylandServer::pause] and dispatches nothing until
+    /// [WaylandServer::resume] or [WaylandServer::stop] is called.
+    Paused,
+    /// `run` has returned (or failed); it will not dispatch again.
+    Finished,
+}
+
+/// Requests made of the event loop from other threads, and the loop's
+/// acknowledgement of them.
+///
+/// The requests are recorded here (rather than only signalled through the
+/// event loop) so that a request made before `run` has created its wake-up
+/// signal is not lost: `run` checks for requests before each dispatch.
+struct LoopControl {
+    /// Wakes the event loop to observe a new request. `None` until `run` has
+    /// created it, and again after `run` returns.
+    wake: Option<Ping>,
+    stop_requested: bool,
+    pause_requested: bool,
+    state: LoopState,
+}
+
 /// The wayland server.
 pub struct WaylandServer {
-    stop_signal: Mutex<Option<Ping>>,
+    control: Mutex<LoopControl>,
+    control_changed: Condvar,
     /// The listening socket bound by [WaylandServer::bind_socket] or
     /// [WaylandServer::bind_socket_auto], taken by [WaylandServer::run].
     listener: Mutex<Option<ListeningSocket>>,
@@ -57,7 +87,13 @@ impl WaylandServer {
     /// Create a new wayland server.
     pub fn new() -> Self {
         WaylandServer {
-            stop_signal: Mutex::new(None),
+            control: Mutex::new(LoopControl {
+                wake: None,
+                stop_requested: false,
+                pause_requested: false,
+                state: LoopState::NotStarted,
+            }),
+            control_changed: Condvar::new(),
             listener: Mutex::new(None),
             work_signal: Mutex::new(None),
             fd_listener_signal: Mutex::new(None),
@@ -148,7 +184,10 @@ impl WaylandServer {
 
     /// Run the wayland server.
     ///
-    /// This function will block the current thread.
+    /// This function will block the current thread until [WaylandServer::stop]
+    /// is called. While it runs, [WaylandServer::pause] and
+    /// [WaylandServer::resume] suspend and resume event dispatch without
+    /// tearing anything down.
     ///
     /// Clients are accepted on the socket bound by [WaylandServer::bind_socket]
     /// or [WaylandServer::bind_socket_auto], if any.
@@ -158,13 +197,30 @@ impl WaylandServer {
         notification_handler: UniquePtr<WaylandServerNotificationHandler>,
         work_callback: UniquePtr<WorkCallback>,
     ) -> Result<(), Box<dyn error::Error>> {
+        // Whatever happens, tell waiters when `run` is over so that `pause`
+        // never waits for a loop that will not park.
+        struct FinishOnDrop<'a>(&'a WaylandServer);
+        impl Drop for FinishOnDrop<'_> {
+            fn drop(&mut self) {
+                let mut control = self
+                    .0
+                    .control
+                    .lock()
+                    .expect("No recovery from lock poisoning");
+                control.wake = None;
+                control.state = LoopState::Finished;
+                self.0.control_changed.notify_all();
+            }
+        }
+        let _finish = FinishOnDrop(self);
+        self.set_loop_state(LoopState::Running);
+
         let display = Display::<ServerState>::new()?;
         let mut event_loop: EventLoop<'_, ServerState> = EventLoop::try_new()?;
         let loop_handle = event_loop.handle();
         let (disconnect_tx, disconnect_rx) = mpsc::channel::<(ClientId, DisconnectReason)>();
         let mut state = ServerState {
             handle: display.handle(),
-            stop_requested: false,
             notification_handler,
             work_callback,
             disconnect_rx,
@@ -230,19 +286,20 @@ impl WaylandServer {
             },
         )?;
 
-        // Add stop_signal to wake and terminate the loop.
-        let (stop_pinger, stop_ping_source) = calloop::ping::make_ping()?;
-
-        *self
-            .stop_signal
-            .lock()
-            .expect("No recovery from lock poisoning") = Some(stop_pinger);
+        // Add a wake signal so that `stop` and `pause` can interrupt a dispatch
+        // that is blocked waiting for events.
+        let (wake_pinger, wake_ping_source) = calloop::ping::make_ping()?;
 
         loop_handle
-            .insert_source(stop_ping_source, |_, _, server: &mut ServerState| {
-                server.stop_requested = true;
-            })
-            .map_err(|_| "Failed to insert stop eventfd into event loop")?;
+            .insert_source(wake_ping_source, |_, _, _: &mut ServerState| {})
+            .map_err(|_| "Failed to insert wake eventfd into event loop")?;
+
+        // Any request made before this point is recorded in `control` and is
+        // seen by `wait_while_paused` before the first dispatch.
+        self.control
+            .lock()
+            .expect("No recovery from lock poisoning")
+            .wake = Some(wake_pinger);
 
         // Add a work signal so that C++ can ask (from any thread) for its
         // pending work to be drained on the event loop thread. The ping
@@ -304,6 +361,10 @@ impl WaylandServer {
         WaylandServer::register_globals(&state, Arc::new(Mutex::new(factory)));
         protocol_impls::register_globals(&state);
 
+        if !self.wait_while_paused() {
+            return Ok(());
+        }
+
         // Drain any work the C++ side queued before the work signal was ready.
         // Such a signal would have been dropped (the queue is owned by C++ and
         // outlives `run`), so run that work now that the loop is starting. Work
@@ -320,7 +381,7 @@ impl WaylandServer {
         // here on raise their own signal and are handled by the loop.
         Self::drain_pending_clients(&self.pending_clients, &disconnect_tx, &mut state);
 
-        while !state.stop_requested {
+        while self.wait_while_paused() {
             // 1. Dispatch events
             // The event loop borrows `server` temporarily to run the callbacks
             event_loop
@@ -346,16 +407,86 @@ impl WaylandServer {
         Ok(())
     }
 
-    /// Stops the wayland server if it is running.
-    pub fn stop(&self) {
-        if let Some(signal) = self
-            .stop_signal
+    fn set_loop_state(&self, state: LoopState) {
+        self.control
             .lock()
-            .expect("No way to recover from lock poisoning")
-            .as_ref()
-        {
-            signal.ping();
+            .expect("No recovery from lock poisoning")
+            .state = state;
+        self.control_changed.notify_all();
+    }
+
+    /// Called by the event loop before each dispatch: parks the loop while a
+    /// pause is requested, and returns whether the loop should keep running.
+    fn wait_while_paused(&self) -> bool {
+        let mut control = self
+            .control
+            .lock()
+            .expect("No recovery from lock poisoning");
+        while control.pause_requested && !control.stop_requested {
+            if control.state != LoopState::Paused {
+                control.state = LoopState::Paused;
+                self.control_changed.notify_all();
+            }
+            control = self
+                .control_changed
+                .wait(control)
+                .expect("No recovery from lock poisoning");
         }
+        if control.state == LoopState::Paused {
+            control.state = LoopState::Running;
+            self.control_changed.notify_all();
+        }
+        !control.stop_requested
+    }
+
+    /// Stops the wayland server: [WaylandServer::run] returns as soon as it
+    /// has finished any dispatch in progress.
+    ///
+    /// This may be called from any thread, including before `run` has been
+    /// entered (in which case `run` returns without dispatching).
+    pub fn stop(&self) {
+        let mut control = self
+            .control
+            .lock()
+            .expect("No way to recover from lock poisoning");
+        control.stop_requested = true;
+        if let Some(wake) = control.wake.as_ref() {
+            wake.ping();
+        }
+        self.control_changed.notify_all();
+    }
+
+    /// Suspend event dispatch, blocking until the event loop has finished any
+    /// dispatch in progress (or [WaylandServer::run] has returned).
+    ///
+    /// Must only be called once `run` has been (or is about to be) called on
+    /// another thread. Requests that arrive while paused (work, clients, fd
+    /// listeners) are queued and handled after [WaylandServer::resume].
+    pub fn pause(&self) {
+        let mut control = self
+            .control
+            .lock()
+            .expect("No way to recover from lock poisoning");
+        control.pause_requested = true;
+        if let Some(wake) = control.wake.as_ref() {
+            wake.ping();
+        }
+        while !matches!(control.state, LoopState::Paused | LoopState::Finished) {
+            control = self
+                .control_changed
+                .wait(control)
+                .expect("No way to recover from lock poisoning");
+        }
+    }
+
+    /// Resume event dispatch suspended by [WaylandServer::pause].
+    pub fn resume(&self) {
+        let mut control = self
+            .control
+            .lock()
+            .expect("No way to recover from lock poisoning");
+        control.pause_requested = false;
+        self.control_changed.notify_all();
     }
 
     /// Signal the event loop to drain any work the C++ side has queued.
@@ -608,7 +739,6 @@ impl Drop for OutputGlobal {
 /// The state of the wayland server.
 pub struct ServerState {
     pub handle: DisplayHandle,
-    stop_requested: bool,
     notification_handler: UniquePtr<WaylandServerNotificationHandler>,
     work_callback: UniquePtr<WorkCallback>,
     disconnect_rx: mpsc::Receiver<(ClientId, DisconnectReason)>,
