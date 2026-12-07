@@ -173,9 +173,9 @@ TEST(ClientInjectionBeforeRunTest, client_injected_before_run_is_adopted)
     // so this must be queued and drained when `run` begins.
     server->insert_client(server_fd);
 
-    std::string const socket = "mir-wayland-rs-test-prerun-" + std::to_string(::getpid());
+    server->bind_socket("mir-wayland-rs-test-prerun-" + std::to_string(::getpid()));
     std::thread server_thread{[&, notification_handler = std::move(handler_owned), work = std::move(executor)]() mutable
-                              { server->run(socket, nullptr, std::move(notification_handler), std::move(work)); }};
+                              { server->run(nullptr, std::move(notification_handler), std::move(work)); }};
 
     auto* display = wl_display_connect_to_fd(client_fd);
     ASSERT_TRUE(display) << "Failed to connect Wayland client to injected fd";
