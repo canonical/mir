@@ -105,7 +105,7 @@ fn create_global_factory(protocols: &[WaylandProtocol]) -> CppBuilder {
                     format!("create_{}", global_interface.name),
                     Some(CppType::Object(class_name)),
                     true,
-                    false,
+                    true,
                     true,
                     true,
                 );
@@ -247,7 +247,7 @@ fn create_output_global_binder() -> CppBuilder {
         "bind",
         Some(CppType::Object("Output".to_string())),
         true,
-        false,
+        true,
         true,
         true,
     );
@@ -453,6 +453,13 @@ fn wayland_interface_to_cpp_class(interface: &WaylandInterface) -> CppClass {
     let class_name = format_wayland_interface_to_cpp_class(&interface.name);
     let mut class = CppClass::new(class_name.clone());
     class.set_superclass("LifetimeTracker");
+
+    // Called from Rust when the Wayland resource is destroyed, so that destroy listeners
+    // fire (and Weak references expire) while the resource can still be referenced in
+    // events.
+    class.add_raw_public_decl(
+        "    void resource_destroyed() const { mark_destroyed(); }".to_string(),
+    );
 
     // Backwards-compatible recovery helper, replacing the legacy `Concrete::from(wl_resource*)`.
     // The generator only knows this abstract base, not the hand-written concrete subclass, so the

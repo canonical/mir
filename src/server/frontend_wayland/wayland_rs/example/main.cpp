@@ -160,7 +160,6 @@ void run_server(
         // TODO: Add a real GlobalFactory here, but we will keep it nullptr for the time being
         //  as that task is involved.
         server->run(
-            wayland_socket,
             nullptr,
             std::make_unique<WaylandServerNotificationHandler>(registry),
             std::move(executor));
@@ -217,6 +216,16 @@ int main()
     auto const write_fd = fds[1];
 
     server->register_fd_ready_listener(read_fd, std::make_unique<ExampleFdReadyCallback>(read_fd));
+
+    try
+    {
+        server->bind_socket(wayland_socket);
+    }
+    catch (rust::Error const& error)
+    {
+        std::cerr << "Failed to bind socket: " << error.what() << std::endl;
+        return 1;
+    }
 
     std::thread server_thread(
         [&server, executor = std::move(executor)]() mutable

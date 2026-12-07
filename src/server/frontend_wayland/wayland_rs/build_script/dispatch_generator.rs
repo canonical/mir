@@ -51,15 +51,18 @@ pub fn generate_dispatch_rs(protocols: &[WaylandProtocol]) -> TokenStream {
             use std::collections::HashMap;
             use std::ffi::CString;
 
-            static OBJECT_REGISTRY: LazyLock<RwLock<HashMap<u32, ObjectId>>> = LazyLock::new(|| RwLock::new(HashMap::new()));
+            // Protocol ids are only unique within a client, so key by (client, protocol id).
+            static OBJECT_REGISTRY: LazyLock<RwLock<HashMap<(ClientId, u32), ObjectId>>> = LazyLock::new(|| RwLock::new(HashMap::new()));
 
             fn register_resource(resource: &impl Resource) {
                 let id = resource.id();
-                OBJECT_REGISTRY.write().unwrap_or_else(|e| e.into_inner()).insert(id.protocol_id(), id);
+                if let Some(client) = resource.client() {
+                    OBJECT_REGISTRY.write().unwrap_or_else(|e| e.into_inner()).insert((client.id(), id.protocol_id()), id);
+                }
             }
 
-            fn unregister_resource(resource: &impl Resource) {
-                OBJECT_REGISTRY.write().unwrap_or_else(|e| e.into_inner()).remove(&resource.id().protocol_id());
+            fn unregister_resource(client: ClientId, resource: &impl Resource) {
+                OBJECT_REGISTRY.write().unwrap_or_else(|e| e.into_inner()).remove(&(client, resource.id().protocol_id()));
             }
 
             fn parse_post_error(what: &str) -> (u32, u32, String) {
@@ -77,7 +80,9 @@ pub fn generate_dispatch_rs(protocols: &[WaylandProtocol]) -> TokenStream {
             }
 
             fn post_protocol_error(resource: &impl Resource, object_id: u32, code: u32, message: String) {
-                let target_id = OBJECT_REGISTRY.read().unwrap_or_else(|e| e.into_inner()).get(&object_id).cloned();
+                let target_id = resource.client().and_then(|client| {
+                    OBJECT_REGISTRY.read().unwrap_or_else(|e| e.into_inner()).get(&(client.id(), object_id)).cloned()
+                });
                 if let Some(handle) = resource.handle().upgrade() {
                     let id = target_id.unwrap_or_else(|| resource.id());
                     handle.post_error(id, code, CString::new(message).expect("Error message contained null byte"));
@@ -442,16 +447,21 @@ fn generate_global_dispatch_impl(
                 let protocol_id = Resource::id(&instance).protocol_id();
 
                 // Step 2: Create the middleware object wrapping the wayland resource.
+                let error_target = instance.clone();
                 let boxed = Box::new(crate::middleware::#ext_interface_struct_name{ wrapped: instance });
 
                 // Step 3: Call into C++ with client, middleware, and object_id
                 // so the C++ object is fully initialized from the start.
                 let wayland_client = Box::new(WaylandClient::new(client.clone(), handle.clone()));
                 let mut guard = #lock_target.lock().unwrap();
-                let global = (&mut *guard).pin_mut().#bind_method(wayland_client, boxed, protocol_id);
+                let result = (&mut *guard).pin_mut().#bind_method(wayland_client, boxed, protocol_id);
+                drop(guard);
 
                 // Step 4: Store the fully-initialized C++ object in the wrapper.
-                wrapper.lock().unwrap().inner = Some(global);
+                match result {
+                    Ok(global) => wrapper.lock().unwrap().inner = Some(global),
+                    Err(err) => handle_dispatch_error(&error_target, err.what()),
+                }
             }
 
             fn can_view(client: Client, global_data: &#global_data_type) -> bool {
@@ -777,11 +787,11 @@ fn generate_dispatch_impl(
 
             fn destroyed(
                 _state: &mut Self,
-                _client: ClientId,
+                client: ClientId,
                 resource: &#namespace_name::#interface_name::#protocol_struct_name,
                 data: &Arc<Mutex<#wrapper_struct_name>>,
             ) {
-                unregister_resource(resource);
+                unregister_resource(client, resource);
 
                 // The C++ object holds the middleware, whose resource handle holds
                 // `data`, whose `inner` holds the C++ object. Break the cycle here
@@ -793,6 +803,11 @@ fn generate_dispatch_impl(
                     let mut guard = data.lock().unwrap_or_else(|e| e.into_inner());
                     guard.inner.take()
                 };
+                // The resource is still alive here (the backend sends `delete_id`
+                // afterwards), so destroy listeners can still reference it in events.
+                if let Some(inner) = taken_inner.as_ref() {
+                    inner.resource_destroyed();
+                }
                 drop(taken_inner);
             }
         }
