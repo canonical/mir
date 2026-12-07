@@ -26,6 +26,7 @@
 #include <mir/graphics/texture.h>
 #include <mir/graphics/transformation.h>
 #include <mir/test/doubles/mock_buffer.h>
+#include <mir/test/doubles/mock_dmabuf_buffer.h>
 #include <mir/test/doubles/mock_drm.h>
 #include <mir/test/doubles/mock_gbm.h>
 #include <mir/test/doubles/mock_renderable.h>
@@ -55,6 +56,8 @@ namespace geom = mir::geometry;
 namespace mt = mir::test;
 namespace mtd = mir::test::doubles;
 
+using mir::test::doubles::StubDMABufBuffer;
+
 using namespace testing;
 
 namespace
@@ -62,6 +65,15 @@ namespace
 geom::Size const output_size{56, 78};
 geom::Rectangle const display_area{{12, 34}, output_size};
 uint64_t const supported_modifier{DRM_FORMAT_MOD_LINEAR};
+
+auto make_stub_dmabuf(geom::Size size) -> std::shared_ptr<StubDMABufBuffer>
+{
+    return std::make_shared<StubDMABufBuffer>(
+        size,
+        mg::DRMFormat{DRM_FORMAT_NV12},
+        DRM_FORMAT_MOD_LINEAR,
+        mg::gl::Texture::Layout::GL);
+}
 uint64_t const other_modifier{0x0100000000000002ULL};
 
 mga::PlaneId const legal_overlay_id{50};
@@ -107,23 +119,6 @@ auto shared_capabilities(mga::CrtcPlaneCapabilities capabilities)
 {
     return std::make_shared<mga::CrtcPlaneCapabilities const>(std::move(capabilities));
 }
-
-struct StubDMABufBuffer : mg::DMABufBuffer
-{
-    explicit StubDMABufBuffer(geom::Size size) : size_{size} {}
-
-    auto format() const -> mg::DRMFormat override { return format_; }
-    auto modifier() const -> std::optional<uint64_t> override { return modifier_; }
-    auto planes() const -> std::vector<PlaneDescriptor> const& override { return planes_; }
-    auto layout() const -> mg::gl::Texture::Layout override { return layout_; }
-    auto size() const -> geom::Size override { return size_; }
-
-    mg::DRMFormat format_{DRM_FORMAT_NV12};
-    std::optional<uint64_t> modifier_{supported_modifier};
-    std::vector<PlaneDescriptor> planes_;
-    mg::gl::Texture::Layout layout_{mg::gl::Texture::Layout::GL};
-    geom::Size size_;
-};
 
 class StubSurfaceHasFreeBuffersQuirk : public mga::GbmQuirks::SurfaceHasFreeBuffersQuirk
 {
@@ -196,9 +191,7 @@ protected:
     auto make_candidate(geom::Rectangle const& screen_position) const
         -> std::shared_ptr<NiceMock<mtd::MockRenderable>>
     {
-        return make_candidate(
-            std::make_shared<StubDMABufBuffer>(screen_position.size),
-            screen_position);
+        return make_candidate(make_stub_dmabuf(screen_position.size), screen_position);
     }
 
     auto make_plain_renderable(geom::Rectangle const& screen_position) const
@@ -274,7 +267,11 @@ protected:
 
     auto make_buffer() -> std::shared_ptr<StubDMABufBuffer>
     {
-        auto buffer = std::make_shared<StubDMABufBuffer>(client_size);
+        auto buffer = std::make_shared<StubDMABufBuffer>(
+            client_size,
+            mg::DRMFormat{DRM_FORMAT_NV12},
+            DRM_FORMAT_MOD_LINEAR,
+            mg::gl::Texture::Layout::GL);
         buffer->planes_.push_back({mir::Fd{}, client_size.width.as_uint32_t(), 0});
         return buffer;
     }
@@ -522,7 +519,7 @@ TEST_F(AtomicDisplaySinkTest, overlay_must_be_a_single_fullscreen_element)
 
 TEST_P(AtomicPlanRejection, plan_presentation_rejects_ineligible_candidate)
 {
-    auto dmabuf = std::make_shared<StubDMABufBuffer>(output_size);
+    auto dmabuf = make_stub_dmabuf(output_size);
     auto candidate = make_candidate(dmabuf, display_area);
     auto const& param = GetParam();
     dmabuf->modifier_ = param.modifier;
@@ -568,7 +565,7 @@ INSTANTIATE_TEST_SUITE_P(
 
 TEST_F(AtomicDisplaySinkTest, shaped_opaque_format_candidate_is_promoted)
 {
-    auto dmabuf = std::make_shared<StubDMABufBuffer>(output_size);
+    auto dmabuf = make_stub_dmabuf(output_size);
     dmabuf->format_ = mg::DRMFormat{DRM_FORMAT_NV12};
     auto candidate = make_candidate(dmabuf, display_area);
     ON_CALL(*candidate, alpha()).WillByDefault(Return(1.0f));
@@ -653,7 +650,7 @@ TEST_P(AtomicPlanScene, selects_largest_unobstructed_candidate)
     mg::RenderableList renderables;
     for (auto const& element : param.elements)
     {
-        auto dmabuf = std::make_shared<StubDMABufBuffer>(element.area.size);
+        auto dmabuf = make_stub_dmabuf(element.area.size);
         dmabuf->modifier_ = element.modifier;
         auto renderable = element.dmabuf ? make_candidate(dmabuf, element.area) : make_plain_renderable(element.area);
         ON_CALL(*renderable, transformation()).WillByDefault(Return(element.transformation));
