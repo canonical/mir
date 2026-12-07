@@ -276,28 +276,19 @@ pub fn parse_protocols() -> Vec<WaylandProtocol> {
             .interfaces
             .iter()
             .map(|interface| {
-                let mut is_global = true;
-                for other_interface in &protocol.interfaces {
-                    for item in &other_interface.items {
-                        if let InterfaceItem::Request(req) = item {
-                            for arg in &req.args {
-                                if let Some(interface_name) = &arg.interface {
-                                    if interface_name == &interface.name
-                                        && arg.type_ == WaylandArgType::NewId
-                                    {
-                                        is_global = false;
-                                        break;
-                                    }
-                                }
-                            }
-                        }
-
-                        if !is_global {
-                            break;
-                        }
-                    }
-                }
-                is_global
+                !protocol.interfaces.iter().any(|other_interface| {
+                    other_interface.items.iter().any(|item| {
+                        let args = match item {
+                            InterfaceItem::Request(req) => &req.args,
+                            InterfaceItem::Event(evt) => &evt.args,
+                            _ => return false,
+                        };
+                        args.iter().any(|arg| {
+                            arg.type_ == WaylandArgType::NewId
+                                && arg.interface.as_ref() == Some(&interface.name)
+                        })
+                    })
+                })
             })
             .collect();
 
