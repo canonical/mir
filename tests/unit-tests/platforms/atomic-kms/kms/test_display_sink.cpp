@@ -549,8 +549,8 @@ INSTANTIATE_TEST_SUITE_P(
         RejectionCase{.name = "wrong_format", .format = DRM_FORMAT_XRGB8888},
         RejectionCase{.name = "translucent", .alpha = 0.5f},
         RejectionCase{.name = "scaled_destination", .destination = {display_area.top_left, output_size / 2}},
-        RejectionCase{.name = "extends_beyond_output",
-                      .destination = {display_area.top_left + geom::DeltaX{1}, output_size}},
+        RejectionCase{.name = "outside_output",
+                      .destination = {display_area.top_left + geom::DeltaX{output_size.width.as_int()}, output_size}},
         RejectionCase{.name = "transformed_surface", .transformation = glm::mat4{2.0f}},
         RejectionCase{.name = "invalid_modifier", .modifier = DRM_FORMAT_MOD_INVALID},
         RejectionCase{.name = "orientation", .orientation = mir_orientation_left},
@@ -698,7 +698,8 @@ INSTANTIATE_TEST_SUITE_P(
         SceneCase{"tilted_above_blocks", {{{{12, 34}, {30, 30}}, true},
             {{{50, 34}, {10, 10}}, false,
              glm::rotate(glm::mat4{1}, 0.5f, glm::vec3{1.0f, 0.0f, 0.0f})}}, std::nullopt},
-        SceneCase{"disjoint_plain_ui", {{{{12, 34}, {30, 30}}, true}, {{{50, 34}, {20, 20}}}}, 0}),
+        SceneCase{"disjoint_plain_ui", {{{{12, 34}, {30, 30}}, true}, {{{50, 34}, {20, 20}}}}, 0},
+        SceneCase{"partly_outside_sink", {{{display_area.top_left + geom::DeltaX{1}, output_size}, true}}, 0}),
     [](TestParamInfo<SceneCase> const& info) { return std::string{info.param.name}; });
 
 TEST_P(AtomicMixedProposal, overlay_queues_mixed_state_when_accepted)

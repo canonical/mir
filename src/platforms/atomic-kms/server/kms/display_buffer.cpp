@@ -331,8 +331,9 @@ auto select_direct_candidate(
     for (auto candidate_index = std::size_t{0}; candidate_index < renderables.size(); ++candidate_index)
     {
         auto const& candidate_bounds = transformed_bounds[candidate_index];
+        // The kernel clips plane destinations to the CRTC, so only require a visible overlap.
         if (!candidate_bounds || candidate_bounds->size.width.as_int() <= 0 ||
-            candidate_bounds->size.height.as_int() <= 0 || !sink_area.contains(*candidate_bounds))
+            candidate_bounds->size.height.as_int() <= 0 || !sink_area.overlaps(*candidate_bounds))
             continue;
 
         auto const& renderable = renderables[candidate_index];
