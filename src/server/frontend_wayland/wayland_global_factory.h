@@ -198,7 +198,6 @@ public:
     auto create_zxdg_decoration_manager_v1(rust::Box<wayland::WaylandClient> client, rust::Box<wayland::XdgDecorationManagerV1Middleware> instance, uint32_t object_id) -> std::shared_ptr<wayland::XdgDecorationManagerV1> override;
     auto create_xdg_wm_dialog_v1(rust::Box<wayland::WaylandClient> client, rust::Box<wayland::XdgWmDialogV1Middleware> instance, uint32_t object_id) -> std::shared_ptr<wayland::XdgWmDialogV1> override;
     auto create_zxdg_output_manager_v1(rust::Box<wayland::WaylandClient> client, rust::Box<wayland::XdgOutputManagerV1Middleware> instance, uint32_t object_id) -> std::shared_ptr<wayland::XdgOutputManagerV1> override;
-    auto create_zxdg_shell_v6(rust::Box<wayland::WaylandClient> client, rust::Box<wayland::XdgShellV6Middleware> instance, uint32_t object_id) -> std::shared_ptr<wayland::XdgShellV6> override;
     auto create_xdg_wm_base(rust::Box<wayland::WaylandClient> client, rust::Box<wayland::XdgWmBaseMiddleware> instance, uint32_t object_id) -> std::shared_ptr<wayland::XdgWmBase> override;
     auto can_view(rust::Str interface_name, rust::Box<wayland::WaylandClientId> client_id) -> bool override;
 

@@ -675,11 +675,6 @@ auto mf::WaylandGlobalFactory::create_zxdg_output_manager_v1(rust::Box<wayland::
     return std::make_shared<XdgOutputManagerV1>(resolved, std::move(instance), object_id);
 }
 
-auto mf::WaylandGlobalFactory::create_zxdg_shell_v6(rust::Box<wayland::WaylandClient>, rust::Box<wayland::XdgShellV6Middleware>, uint32_t) -> std::shared_ptr<wayland::XdgShellV6>
-{
-    throw std::logic_error{"WaylandGlobalFactory::create_zxdg_shell_v6 is not yet implemented"};
-}
-
 auto mf::WaylandGlobalFactory::create_xdg_wm_base(
     rust::Box<wayland::WaylandClient> client,
     rust::Box<wayland::XdgWmBaseMiddleware> instance,
