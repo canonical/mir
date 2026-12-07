@@ -14,19 +14,23 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 
-#ifndef MIR_FRONTEND_XDG_DECORATION_UNSTABLE_V1_H
-#define MIR_FRONTEND_XDG_DECORATION_UNSTABLE_V1_H
+#ifndef MIR_TEST_DOUBLES_NULL_INPUT_REPORT_H_
+#define MIR_TEST_DOUBLES_NULL_INPUT_REPORT_H_
 
-#include "xdg-decoration-unstable-v1_wrapper.h"
+#include <mir/input/input_report.h>
 
 namespace mir
 {
-class DecorationStrategy;
-
-namespace frontend
+namespace test
 {
-auto create_xdg_decoration_unstable_v1(wl_display* display, std::shared_ptr<DecorationStrategy> strategy) -> std::shared_ptr<wayland::XdgDecorationManagerV1::Global>;
+namespace doubles
+{
+struct NullInputReport : mir::input::InputReport
+{
+    void received_event_from_kernel(std::chrono::nanoseconds, int, int, int) override {}
+};
 }
-} // namespace mir
+}
+}
 
-#endif // MIR_FRONTEND_RELATIVE_POINTER_UNSTABLE_V1_H
+#endif //MIR_TEST_DOUBLES_NULL_INPUT_REPORT_H_

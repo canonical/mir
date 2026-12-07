@@ -17,7 +17,7 @@
 #include "wl_surface.h"
 #include "ext_foreign_buffer_v1.h"
 #include "output_manager.h"
-#include "fractional_scale_v1.h"
+#include "wp_fractional_scale_v1.h"
 #include <mir/wayland/weak.h>
 #include "viewporter_wrapper.h"
 #include "wayland_connector.h"
@@ -76,7 +76,10 @@ mf::WlSurfaceState::Callback::Callback(wl_resource* new_resource)
 void mf::WlSurfaceState::update_from(WlSurfaceState const& source)
 {
     if (source.buffer)
+    {
+        release_buffer_replaced_by(source.buffer.value());
         buffer = source.buffer;
+    }
 
     if (source.scale)
         scale = source.scale;
@@ -105,6 +108,26 @@ void mf::WlSurfaceState::update_from(WlSurfaceState const& source)
 
     if (source.release_fence)
         release_fence = source.release_fence;
+}
+
+void mf::WlSurfaceState::release_buffer_replaced_by(mw::Weak<ResourceLifetimeTracker> const& new_buffer)
+{
+    if (!buffer || !buffer.value())
+        return;
+
+    auto const& old_buffer = buffer.value();
+    if (new_buffer && &new_buffer.value() == &old_buffer.value())
+        return;
+
+    if (release_fence)
+    {
+        release_fence->signal();
+        release_fence = std::nullopt;
+    }
+    else
+    {
+        wl_resource_post_event(old_buffer.value(), wayland::Buffer::Opcode::release);
+    }
 }
 
 bool mf::WlSurfaceState::surface_data_needs_refresh() const
@@ -534,7 +557,7 @@ void mf::WlSurface::commit(WlSurfaceState const& state)
         {
             // TODO: unmap surface, and unmap all subsurfaces
             buffer_size_ = std::nullopt;
-            current_foreign_buffer = {};
+            stop_tracking_foreign_buffer();
             send_frame_callbacks(frame_callbacks);
         }
         else
@@ -574,14 +597,7 @@ void mf::WlSurface::commit(WlSurfaceState const& state)
                         });
                 };
 
-            // If we have a current buffer attached currently, let's stop listening on it.
-            if (current_foreign_buffer)
-            {
-                auto foreign_buffer = ExtForeignBufferV1::from(weak_buffer.value());
-                foreign_buffer->remove_listener(*this);
-                current_foreign_buffer = {};
-            }
-
+            stop_tracking_foreign_buffer();
 
             if (auto const shm_buffer = ShmBuffer::from(weak_buffer.value()))
             {
@@ -622,8 +638,6 @@ void mf::WlSurface::commit(WlSurfaceState const& state)
     }
     else
     {
-        current_foreign_buffer = {};
-
         if (state.release_fence)
         {
             throw wayland::ProtocolError{
@@ -717,10 +731,24 @@ auto mf::WlSurface::submit_current_buffer() -> bool
     return size_changed;
 }
 
+void mf::WlSurface::stop_tracking_foreign_buffer()
+{
+    if (current_foreign_buffer)
+    {
+        current_foreign_buffer.value().remove_listener(*this);
+    }
+    current_foreign_buffer = {};
+}
+
 void mf::WlSurface::advise_foreign_buffer_content_changed(std::shared_ptr<graphics::Buffer> buffer)
 {
     // The client may have attached something else since this surface registered as a consumer.
     if (!current_foreign_buffer)
+    {
+        return;
+    }
+
+    if (buffer == current_buffer)
     {
         return;
     }
