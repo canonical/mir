@@ -220,3 +220,37 @@ TEST_F(WaylandServerTest, client_connection_survives_pause_and_resume)
     EXPECT_THAT(wl_display_roundtrip(display), Ge(0));
     wl_display_disconnect(display);
 }
+
+TEST_F(WaylandServerTest, running_and_stopping_a_server_does_not_leak_file_descriptors)
+{
+    auto const open_fds = []
+    {
+        return std::distance(
+            std::filesystem::directory_iterator{"/proc/self/fd"},
+            std::filesystem::directory_iterator{});
+    };
+
+    auto const run_and_stop_server = [&]
+    {
+        auto server = mrs::create_wayland_server();
+        std::thread thread{
+            [&]
+            {
+                server->run(
+                    nullptr,
+                    std::make_unique<mrs::test::StubNotificationHandler>(),
+                    std::make_unique<mrs::WaylandExecutor>(*server));
+            }};
+        server->stop();
+        thread.join();
+    };
+
+    // The first run may allocate fds that are reused afterwards.
+    run_and_stop_server();
+    auto const fds_before = open_fds();
+
+    for (int i = 0; i != 10; ++i)
+        run_and_stop_server();
+
+    EXPECT_THAT(open_fds(), Eq(fds_before));
+}
