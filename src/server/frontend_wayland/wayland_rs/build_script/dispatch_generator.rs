@@ -51,15 +51,18 @@ pub fn generate_dispatch_rs(protocols: &[WaylandProtocol]) -> TokenStream {
             use std::collections::HashMap;
             use std::ffi::CString;
 
-            static OBJECT_REGISTRY: LazyLock<RwLock<HashMap<u32, ObjectId>>> = LazyLock::new(|| RwLock::new(HashMap::new()));
+            // Protocol ids are only unique within a client, so key by (client, protocol id).
+            static OBJECT_REGISTRY: LazyLock<RwLock<HashMap<(ClientId, u32), ObjectId>>> = LazyLock::new(|| RwLock::new(HashMap::new()));
 
             fn register_resource(resource: &impl Resource) {
                 let id = resource.id();
-                OBJECT_REGISTRY.write().unwrap_or_else(|e| e.into_inner()).insert(id.protocol_id(), id);
+                if let Some(client) = resource.client() {
+                    OBJECT_REGISTRY.write().unwrap_or_else(|e| e.into_inner()).insert((client.id(), id.protocol_id()), id);
+                }
             }
 
-            fn unregister_resource(resource: &impl Resource) {
-                OBJECT_REGISTRY.write().unwrap_or_else(|e| e.into_inner()).remove(&resource.id().protocol_id());
+            fn unregister_resource(client: ClientId, resource: &impl Resource) {
+                OBJECT_REGISTRY.write().unwrap_or_else(|e| e.into_inner()).remove(&(client, resource.id().protocol_id()));
             }
 
             fn parse_post_error(what: &str) -> (u32, u32, String) {
@@ -77,7 +80,9 @@ pub fn generate_dispatch_rs(protocols: &[WaylandProtocol]) -> TokenStream {
             }
 
             fn post_protocol_error(resource: &impl Resource, object_id: u32, code: u32, message: String) {
-                let target_id = OBJECT_REGISTRY.read().unwrap_or_else(|e| e.into_inner()).get(&object_id).cloned();
+                let target_id = resource.client().and_then(|client| {
+                    OBJECT_REGISTRY.read().unwrap_or_else(|e| e.into_inner()).get(&(client.id(), object_id)).cloned()
+                });
                 if let Some(handle) = resource.handle().upgrade() {
                     let id = target_id.unwrap_or_else(|| resource.id());
                     handle.post_error(id, code, CString::new(message).expect("Error message contained null byte"));
@@ -787,11 +792,11 @@ fn generate_dispatch_impl(
 
             fn destroyed(
                 _state: &mut Self,
-                _client: ClientId,
+                client: ClientId,
                 resource: &#namespace_name::#interface_name::#protocol_struct_name,
                 data: &Arc<Mutex<#wrapper_struct_name>>,
             ) {
-                unregister_resource(resource);
+                unregister_resource(client, resource);
 
                 // The C++ object holds the middleware, whose resource handle holds
                 // `data`, whose `inner` holds the C++ object. Break the cycle here

@@ -234,3 +234,34 @@ TEST_F(OutputGlobalTest, server_keeps_serving_other_clients_after_bind_throws)
 
     EXPECT_TRUE(other_client.roundtrip());
 }
+
+TEST_F(OutputGlobalTest, protocol_error_is_sent_to_the_object_of_the_client_that_caused_it)
+{
+    std::optional<uint32_t> fail_with_error_on;
+    create_output_global(
+        [&](rust::Box<mrs::OutputMiddleware> instance, uint32_t object_id) -> std::shared_ptr<mrs::Output>
+        {
+            if (fail_with_error_on)
+                throw mrs::ProtocolError{*fail_with_error_on, 7, "bind failed"};
+            return make_output(std::move(instance), object_id);
+        });
+    TestClient client_a{socket};
+    TestClient client_b{socket};
+
+    auto const output_a = client_a.bind_output();
+    ASSERT_TRUE(client_a.roundtrip());
+    auto const output_b = client_b.bind_output();
+    ASSERT_TRUE(client_b.roundtrip());
+    auto const output_a_id = wl_proxy_get_id(reinterpret_cast<wl_proxy*>(output_a));
+    ASSERT_THAT(wl_proxy_get_id(reinterpret_cast<wl_proxy*>(output_b)), Eq(output_a_id))
+        << "Test precondition: both clients' outputs should have the same protocol id";
+
+    fail_with_error_on = output_a_id;
+    client_a.bind_output();
+
+    EXPECT_FALSE(client_a.roundtrip());
+    auto const error = client_a.protocol_error();
+    ASSERT_TRUE(error);
+    EXPECT_THAT(error->object_id, Eq(output_a_id));
+    EXPECT_TRUE(client_b.roundtrip());
+}
