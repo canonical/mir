@@ -45,7 +45,8 @@ auto mf::WaylandClient::is_being_destroyed() const -> bool
 {
     // The client's objects are destroyed as soon as it disconnects, before
     // client_removed() is notified, so check the connection state too.
-    return being_destroyed || raw->is_disconnected();
+    auto const* const raw_client = raw.operator->();
+    return being_destroyed || (raw_client && raw_client->is_disconnected());
 }
 
 auto mf::WaylandClient::client_session() const -> std::shared_ptr<ms::Session> { return session; }

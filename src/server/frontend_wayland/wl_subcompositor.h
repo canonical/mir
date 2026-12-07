@@ -93,6 +93,7 @@ private:
     wayland::Weak<WlSurface> const parent;
     bool synchronized_;
     std::optional<WlSurfaceState> cached_state;
+    bool surface_gone{false};
 };
 
 }

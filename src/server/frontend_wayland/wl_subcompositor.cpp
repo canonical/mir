@@ -105,7 +105,10 @@ mf::WlSubsurface::~WlSubsurface()
     {
         parent.value().remove_subsurface(this);
     }
-    surface->clear_role();
+    if (!surface_gone)
+    {
+        surface->clear_role();
+    }
     refresh_surface_data_now();
 }
 
@@ -279,8 +282,13 @@ void mf::WlSubsurface::surface_destroyed()
     }
     else
     {
-        // If the client has been destroyed, everything is getting cleaned up in an arbitrary order. Destroy this so our
-        // derived class doesn't end up using the now-defunct surface.
+        // If the client has been destroyed, everything is getting cleaned up in an arbitrary order and this may
+        // outlive the surface. Detach from the parent and stop using the surface before it is freed.
+        surface_gone = true;
+        if (parent)
+        {
+            parent.value().remove_subsurface(this);
+        }
         destroy_and_delete();
     }
 }

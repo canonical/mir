@@ -43,8 +43,9 @@ using namespace testing;
 
 namespace
 {
-/// `mf::WaylandClient` only stores the raw client and hands it back from
-/// `raw_client()`, so it is fine to back it with a `nullptr`.
+/// `mf::WaylandClient` only stores the raw client, hands it back from
+/// `raw_client()`, and treats a null one as connected, so it is fine to back
+/// it with a `nullptr`.
 auto empty_raw_client() -> mrs::RawWlClient { return rust::Box<mrs::WaylandClient>::from_raw(nullptr); }
 
 auto make_event() -> std::shared_ptr<MirEvent const>
