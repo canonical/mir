@@ -146,9 +146,7 @@ add_custom_target(
         --library-name mir_server
         --version ${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR}
         --symbols-map-path="${CMAKE_CURRENT_SOURCE_DIR}/symbols.map"
-        --external-headers-directory="${PROJECT_SOURCE_DIR}/include/server"
-        --internal-headers-directory="${PROJECT_SOURCE_DIR}/src/include/server"
-        --include-dirs="$<JOIN:$<TARGET_PROPERTY:mirserverobjects,INCLUDE_DIRECTORIES>,:>:$<JOIN:$<TARGET_PROPERTY:PkgConfig::UUID,INTERFACE_INCLUDE_DIRECTORIES>,:>:$<JOIN:$<TARGET_PROPERTY:PkgConfig::GLIB,INTERFACE_INCLUDE_DIRECTORIES>,:>:${PROJECT_SOURCE_DIR}/include/core:${PROJECT_SOURCE_DIR}/include/platform:${PROJECT_SOURCE_DIR}/include/common:${PROJECT_SOURCE_DIR}/include/miral:${PROJECT_SOURCE_DIR}/include/wayland:${PROJECT_SOURCE_DIR}/include/client:${PROJECT_SOURCE_DIR}/src/include/common:${PROJECT_SOURCE_DIR}/src/include/platforms"
+        --include-dirs="$<JOIN:$<TARGET_PROPERTY:mirserverobjects,INCLUDE_DIRECTORIES>,:>:$<JOIN:$<TARGET_PROPERTY:PkgConfig::UUID,INTERFACE_INCLUDE_DIRECTORIES>,:>"
     WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
 
 add_custom_target(
@@ -159,6 +157,6 @@ add_custom_target(
       --symbols-map-path="${CMAKE_CURRENT_SOURCE_DIR}/symbols.map"
       --external-headers-directory="${PROJECT_SOURCE_DIR}/include/server"
       --internal-headers-directory="${PROJECT_SOURCE_DIR}/src/include/server"
-      --include-dirs "$<JOIN:$<TARGET_PROPERTY:mirserverobjects,INCLUDE_DIRECTORIES>,:>:$<JOIN:$<TARGET_PROPERTY:PkgConfig::UUID,INTERFACE_INCLUDE_DIRECTORIES>,:>:$<JOIN:$<TARGET_PROPERTY:PkgConfig::GLIB,INTERFACE_INCLUDE_DIRECTORIES>,:>:${PROJECT_SOURCE_DIR}/include/core:${PROJECT_SOURCE_DIR}/include/platform:${PROJECT_SOURCE_DIR}/include/common:${PROJECT_SOURCE_DIR}/include/miral:${PROJECT_SOURCE_DIR}/include/wayland:${PROJECT_SOURCE_DIR}/include/client:${PROJECT_SOURCE_DIR}/src/include/common:${PROJECT_SOURCE_DIR}/src/include/platforms"
+        --include-dirs="$<JOIN:$<TARGET_PROPERTY:mirserverobjects,INCLUDE_DIRECTORIES>,:>:$<JOIN:$<TARGET_PROPERTY:PkgConfig::UUID,INTERFACE_INCLUDE_DIRECTORIES>,:>"
       --diff
   WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
