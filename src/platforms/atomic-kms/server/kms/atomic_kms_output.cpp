@@ -123,6 +123,32 @@ void add_overlay_disable_properties(
     }
 }
 
+void update_current_overlays(
+    std::vector<mga::ClientPlaneAssignment>& current_overlays,
+    mgk::DRMModeConnectorUPtr const& connector,
+    std::span<mga::ClientPlaneAssignment const> next_overlays)
+{
+    auto const changed = !std::ranges::equal(
+        current_overlays, next_overlays, {}, &mga::ClientPlaneAssignment::plane, &mga::ClientPlaneAssignment::plane);
+    current_overlays.assign_range(next_overlays);
+    if (!changed)
+        return;
+
+    if (current_overlays.empty())
+    {
+        mir::log_debug(
+            "Output %s stopped promoting client content to overlay planes",
+            mgk::connector_name(connector).c_str());
+    }
+    else
+    {
+        mir::log_debug(
+            "Output %s promoting client content to overlay plane %u",
+            mgk::connector_name(connector).c_str(),
+            current_overlays.front().plane);
+    }
+}
+
 auto matches_crtc_size(drmModeCrtc const& crtc, mg::FBHandle const& primary) -> bool
 {
     return crtc.width == primary.size().width.as_uint32_t() &&
@@ -524,7 +550,7 @@ bool mga::AtomicKMSOutput::page_flip(PresentationState const& state)
         return false;
     }
 
-    conf->current_overlays = std::ranges::to<std::vector>(state.client_planes());
+    update_current_overlays(conf->current_overlays, conf->connector, state.client_planes());
 
     conf->using_saved_crtc = false;
     return true;
@@ -648,7 +674,7 @@ auto mga::AtomicKMSOutput::commit_disabling_overlays(AtomicUpdate& update, Confi
     auto const result = update.commit(drm_fd_, DRM_MODE_ATOMIC_ALLOW_MODESET);
     if (result == 0)
     {
-        conf.current_overlays.clear();
+        update_current_overlays(conf.current_overlays, conf.connector, {});
     }
     return result;
 }
