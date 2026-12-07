@@ -227,6 +227,11 @@ void mga::Display::register_configuration_change_handler(
 
 void mga::Display::pause()
 {
+    std::lock_guard lg{configuration_mutex};
+    output_container->for_each_output([](auto const& output)
+    {
+        output->clear_crtc();
+    });
 }
 
 void mga::Display::resume()

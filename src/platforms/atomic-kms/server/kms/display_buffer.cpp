@@ -424,8 +424,13 @@ auto mga::DisplaySink::plan_presentation(std::vector<std::shared_ptr<Renderable>
     {
         return std::nullopt;
     }
+    if (needs_set_crtc || !output_maps_1_to_1_to_crtc())
+    {
+        return std::nullopt;
+    }
+
     auto const plane_capabilities = output->plane_capabilities();
-    if (!output_maps_1_to_1_to_crtc() || !plane_capabilities)
+    if (!plane_capabilities)
     {
         return std::nullopt;
     }
@@ -497,7 +502,8 @@ bool mga::DisplaySink::post()
              */
             presentation_succeeded = set_crtc(scheduled_state->primary());
             // SetCrtc is immediate, so the FB is now visible and we have nothing pending
-            needs_set_crtc = false;
+            if (presentation_succeeded)
+                needs_set_crtc = false;
         }
         else
         {
