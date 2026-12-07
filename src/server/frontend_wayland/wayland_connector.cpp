@@ -97,30 +97,6 @@ struct mf::WaylandConnector::ServerWrapper
 
 namespace
 {
-/// Choose the Wayland socket name to bind to, mimicking
-/// `wl_display_add_socket_auto`: honour `$WAYLAND_DISPLAY` if set, otherwise
-/// pick the first `wayland-N` whose socket file does not already exist.
-auto choose_wayland_socket_name() -> std::string
-{
-    if (auto const display_name = std::getenv("WAYLAND_DISPLAY"))
-        return display_name;
-
-    auto const runtime_dir = std::getenv("XDG_RUNTIME_DIR");
-    if (!runtime_dir)
-        return "wayland-0";
-
-    for (int i = 0; i <= 32; ++i)
-    {
-        auto candidate = "wayland-" + std::to_string(i);
-        auto const path = std::string{runtime_dir} + "/" + candidate;
-        struct stat st{};
-        if (::stat(path.c_str(), &st) != 0)
-            return candidate;
-    }
-
-    return "wayland-0";
-}
-
 class WaylandWorkCallback : public mir::wayland::WorkCallback
 {
 public:
@@ -321,22 +297,37 @@ mf::WaylandConnector::WaylandConnector(
         input_trigger_registry,
         keyboard_state_tracker});
 
-    wayland_display = choose_wayland_socket_name();
+    if (auto const display_name = std::getenv("WAYLAND_DISPLAY"))
+    {
+        try
+        {
+            server.bind_socket(display_name);
+        }
+        catch (rust::Error const& error)
+        {
+            BOOST_THROW_EXCEPTION(std::runtime_error{
+                std::string{"Try unsetting or changing WAYLAND_DISPLAY. The current value can not be used: "} +
+                error.what()});
+        }
+
+        wayland_display = display_name;
+    }
+    else
+    {
+        try
+        {
+            wayland_display = std::string{server.bind_socket_auto()};
+        }
+        catch (rust::Error const& error)
+        {
+            MIR_FATAL_ERROR("Unable to bind Wayland socket: {}", error.what());
+        }
+    }
 
     if (arw_socket)
     {
-        // The socket is bound on the event-loop thread inside run(); relax its
-        // permissions once that has happened.
-        auto const socket_name = wayland_display;
-        executor->spawn(
-            [socket_name]()
-            {
-                if (auto const runtime_dir = std::getenv("XDG_RUNTIME_DIR"))
-                {
-                    ::chmod((std::string{runtime_dir} + "/" + socket_name).c_str(),
-                            S_IRUSR|S_IWUSR| S_IRGRP|S_IWGRP | S_IROTH|S_IWOTH);
-                }
-            });
+        chmod((std::string{std::getenv("XDG_RUNTIME_DIR")} + "/" + wayland_display).c_str(),
+              S_IRUSR|S_IWUSR| S_IRGRP|S_IWGRP | S_IROTH|S_IWOTH);
     }
 }
 
@@ -351,32 +342,39 @@ mf::WaylandConnector::~WaylandConnector()
 
 void mf::WaylandConnector::start()
 {
+    if (dispatch_thread.joinable())
+    {
+        // Resuming after stop(): the display, its globals and clients persist.
+        server_wrapper->server->resume();
+        return;
+    }
+
     dispatch_thread = std::thread{
         [this]()
         {
             mir::set_thread_name("Mir/Wayland");
+            mw::WaylandExecutor::DispatchThread const dispatch_thread_guard{*executor};
             try
             {
                 server_wrapper->server->run(
-                    wayland_display,
                     std::move(pending_factory),
                     std::move(pending_notifier),
                     std::make_unique<WaylandWorkCallback>(executor));
             }
             catch (std::exception const& e)
             {
-                mir::log_error("Wayland server terminated: %s", e.what());
+                MIR_FATAL_ERROR("Wayland server terminated: {}", e.what());
             }
         }};
 }
 
 void mf::WaylandConnector::stop()
 {
-    server_wrapper->server->stop();
+    // Like the libwayland frontend this replaces, stopping only pauses dispatch;
+    // the server is torn down when the connector is destroyed.
     if (dispatch_thread.joinable())
     {
-        dispatch_thread.join();
-        dispatch_thread = std::thread{};
+        server_wrapper->server->pause();
     }
     else
     {

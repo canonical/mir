@@ -220,11 +220,6 @@ auto mf::WaylandGlobalFactory::create_ext_data_control_manager_v1(
         clipboard, primary_selection_clipboard);
 }
 
-auto mf::WaylandGlobalFactory::create_ext_data_control_offer_v1(rust::Box<wayland::WaylandClient>, rust::Box<wayland::ExtDataControlOfferV1Middleware>, uint32_t) -> std::shared_ptr<wayland::ExtDataControlOfferV1>
-{
-    throw std::logic_error{"WaylandGlobalFactory::create_ext_data_control_offer_v1 is not yet implemented"};
-}
-
 auto mf::WaylandGlobalFactory::create_ext_foreign_buffer_manager_v1(rust::Box<wayland::WaylandClient> client, rust::Box<wayland::ExtForeignBufferManagerV1Middleware> instance, uint32_t object_id) -> std::shared_ptr<wayland::ExtForeignBufferManagerV1>
 {
     auto const resolved = registry.from(client);
@@ -245,11 +240,6 @@ auto mf::WaylandGlobalFactory::create_ext_foreign_toplevel_list_v1(rust::Box<way
     return mf::create_ext_foreign_toplevel_list_v1(
         resolved, std::move(instance), object_id,
         wayland_executor, surface_stack, desktop_file_manager, foreign_toplevel_id_map);
-}
-
-auto mf::WaylandGlobalFactory::create_ext_foreign_toplevel_handle_v1(rust::Box<wayland::WaylandClient>, rust::Box<wayland::ExtForeignToplevelHandleV1Middleware>, uint32_t) -> std::shared_ptr<wayland::ExtForeignToplevelHandleV1>
-{
-    throw std::logic_error{"WaylandGlobalFactory::create_ext_foreign_toplevel_handle_v1 is not yet implemented"};
 }
 
 auto mf::WaylandGlobalFactory::create_ext_output_image_capture_source_manager_v1(rust::Box<wayland::WaylandClient> client, rust::Box<wayland::ExtOutputImageCaptureSourceManagerV1Middleware> instance, uint32_t object_id) -> std::shared_ptr<wayland::ExtOutputImageCaptureSourceManagerV1>
@@ -345,11 +335,6 @@ auto mf::WaylandGlobalFactory::create_zwp_idle_inhibit_manager_v1(rust::Box<wayl
     return std::make_shared<IdleInhibitManagerV1>(resolved, std::move(instance), object_id, std::move(ctx));
 }
 
-auto mf::WaylandGlobalFactory::create_zwp_input_method_context_v1(rust::Box<wayland::WaylandClient>, rust::Box<wayland::InputMethodContextV1Middleware>, uint32_t) -> std::shared_ptr<wayland::InputMethodContextV1>
-{
-    throw std::logic_error{"WaylandGlobalFactory::create_zwp_input_method_context_v1 is not yet implemented"};
-}
-
 auto mf::WaylandGlobalFactory::create_zwp_input_method_v1(rust::Box<wayland::WaylandClient> client, rust::Box<wayland::InputMethodV1Middleware> instance, uint32_t object_id) -> std::shared_ptr<wayland::InputMethodV1>
 {
     auto const resolved = registry.from(client);
@@ -436,11 +421,6 @@ auto mf::WaylandGlobalFactory::create_zwp_primary_selection_device_manager_v1(
     return mf::create_zwp_primary_selection_device_manager_v1(
         resolved, std::move(instance), object_id,
         wayland_executor, primary_selection_clipboard);
-}
-
-auto mf::WaylandGlobalFactory::create_zwp_primary_selection_offer_v1(rust::Box<wayland::WaylandClient>, rust::Box<wayland::PrimarySelectionOfferV1Middleware>, uint32_t) -> std::shared_ptr<wayland::PrimarySelectionOfferV1>
-{
-    throw std::logic_error{"WaylandGlobalFactory::create_zwp_primary_selection_offer_v1 is not yet implemented"};
 }
 
 auto mf::WaylandGlobalFactory::create_zwp_relative_pointer_manager_v1(rust::Box<wayland::WaylandClient> client, rust::Box<wayland::RelativePointerManagerV1Middleware> instance, uint32_t object_id) -> std::shared_ptr<wayland::RelativePointerManagerV1>
@@ -544,11 +524,6 @@ auto mf::WaylandGlobalFactory::create_wl_shm(rust::Box<wayland::WaylandClient> c
         shm_formats);
 }
 
-auto mf::WaylandGlobalFactory::create_wl_data_offer(rust::Box<wayland::WaylandClient>, rust::Box<wayland::DataOfferMiddleware>, uint32_t) -> std::shared_ptr<wayland::DataOffer>
-{
-    throw std::logic_error{"WaylandGlobalFactory::create_wl_data_offer is not yet implemented"};
-}
-
 auto mf::WaylandGlobalFactory::create_wl_data_device_manager(
     rust::Box<wayland::WaylandClient> client,
     rust::Box<wayland::DataDeviceManagerMiddleware> instance,
@@ -613,11 +588,6 @@ auto mf::WaylandGlobalFactory::create_zwlr_foreign_toplevel_manager_v1(rust::Box
     return mf::create_foreign_toplevel_manager_v1(
         resolved, std::move(instance), object_id,
         shell, wayland_executor, surface_stack, desktop_file_manager);
-}
-
-auto mf::WaylandGlobalFactory::create_zwlr_foreign_toplevel_handle_v1(rust::Box<wayland::WaylandClient>, rust::Box<wayland::ForeignToplevelHandleV1Middleware>, uint32_t) -> std::shared_ptr<wayland::ForeignToplevelHandleV1>
-{
-    throw std::logic_error{"WaylandGlobalFactory::create_zwlr_foreign_toplevel_handle_v1 is not yet implemented"};
 }
 
 auto mf::WaylandGlobalFactory::create_zwlr_layer_shell_v1(

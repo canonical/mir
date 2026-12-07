@@ -258,8 +258,8 @@ private:
     std::shared_ptr<DesktopFileManager> desktop_file_manager;
 
     /// Created in the constructor; ownership is transferred to
-    /// `WaylandServer::run()` when `start()` is called. The executor doubles as
-    /// the server's `WorkCallback`.
+    /// `WaylandServer::run()` when `start()` is first called (later calls only
+    /// resume dispatch). The executor doubles as the server's `WorkCallback`.
     std::shared_ptr<wayland::WaylandExecutor> executor;
     std::unique_ptr<WaylandGlobalFactory> pending_factory;
     std::unique_ptr<WaylandClientNotifier> pending_notifier;

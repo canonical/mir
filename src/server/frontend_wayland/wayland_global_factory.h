@@ -159,10 +159,8 @@ public:
         OutputManager& output_manager);
 
     auto create_ext_data_control_manager_v1(rust::Box<wayland::WaylandClient> client, rust::Box<wayland::ExtDataControlManagerV1Middleware> instance, uint32_t object_id) -> std::shared_ptr<wayland::ExtDataControlManagerV1> override;
-    auto create_ext_data_control_offer_v1(rust::Box<wayland::WaylandClient> client, rust::Box<wayland::ExtDataControlOfferV1Middleware> instance, uint32_t object_id) -> std::shared_ptr<wayland::ExtDataControlOfferV1> override;
     auto create_ext_foreign_buffer_manager_v1(rust::Box<wayland::WaylandClient> client, rust::Box<wayland::ExtForeignBufferManagerV1Middleware> instance, uint32_t object_id) -> std::shared_ptr<wayland::ExtForeignBufferManagerV1> override;
     auto create_ext_foreign_toplevel_list_v1(rust::Box<wayland::WaylandClient> client, rust::Box<wayland::ExtForeignToplevelListV1Middleware> instance, uint32_t object_id) -> std::shared_ptr<wayland::ExtForeignToplevelListV1> override;
-    auto create_ext_foreign_toplevel_handle_v1(rust::Box<wayland::WaylandClient> client, rust::Box<wayland::ExtForeignToplevelHandleV1Middleware> instance, uint32_t object_id) -> std::shared_ptr<wayland::ExtForeignToplevelHandleV1> override;
     auto create_ext_output_image_capture_source_manager_v1(rust::Box<wayland::WaylandClient> client, rust::Box<wayland::ExtOutputImageCaptureSourceManagerV1Middleware> instance, uint32_t object_id) -> std::shared_ptr<wayland::ExtOutputImageCaptureSourceManagerV1> override;
     auto create_ext_foreign_toplevel_image_capture_source_manager_v1(rust::Box<wayland::WaylandClient> client, rust::Box<wayland::ExtForeignToplevelImageCaptureSourceManagerV1Middleware> instance, uint32_t object_id) -> std::shared_ptr<wayland::ExtForeignToplevelImageCaptureSourceManagerV1> override;
     auto create_ext_image_copy_capture_manager_v1(rust::Box<wayland::WaylandClient> client, rust::Box<wayland::ExtImageCopyCaptureManagerV1Middleware> instance, uint32_t object_id) -> std::shared_ptr<wayland::ExtImageCopyCaptureManagerV1> override;
@@ -171,7 +169,6 @@ public:
     auto create_ext_session_lock_manager_v1(rust::Box<wayland::WaylandClient> client, rust::Box<wayland::ExtSessionLockManagerV1Middleware> instance, uint32_t object_id) -> std::shared_ptr<wayland::ExtSessionLockManagerV1> override;
     auto create_wp_fractional_scale_manager_v1(rust::Box<wayland::WaylandClient> client, rust::Box<wayland::FractionalScaleManagerV1Middleware> instance, uint32_t object_id) -> std::shared_ptr<wayland::FractionalScaleManagerV1> override;
     auto create_zwp_idle_inhibit_manager_v1(rust::Box<wayland::WaylandClient> client, rust::Box<wayland::IdleInhibitManagerV1Middleware> instance, uint32_t object_id) -> std::shared_ptr<wayland::IdleInhibitManagerV1> override;
-    auto create_zwp_input_method_context_v1(rust::Box<wayland::WaylandClient> client, rust::Box<wayland::InputMethodContextV1Middleware> instance, uint32_t object_id) -> std::shared_ptr<wayland::InputMethodContextV1> override;
     auto create_zwp_input_method_v1(rust::Box<wayland::WaylandClient> client, rust::Box<wayland::InputMethodV1Middleware> instance, uint32_t object_id) -> std::shared_ptr<wayland::InputMethodV1> override;
     auto create_zwp_input_panel_v1(rust::Box<wayland::WaylandClient> client, rust::Box<wayland::InputPanelV1Middleware> instance, uint32_t object_id) -> std::shared_ptr<wayland::InputPanelV1> override;
     auto create_zwp_input_method_manager_v2(rust::Box<wayland::WaylandClient> client, rust::Box<wayland::InputMethodManagerV2Middleware> instance, uint32_t object_id) -> std::shared_ptr<wayland::InputMethodManagerV2> override;
@@ -180,7 +177,6 @@ public:
     auto create_mir_shell_v1(rust::Box<wayland::WaylandClient> client, rust::Box<wayland::MirShellV1Middleware> instance, uint32_t object_id) -> std::shared_ptr<wayland::MirShellV1> override;
     auto create_zwp_pointer_constraints_v1(rust::Box<wayland::WaylandClient> client, rust::Box<wayland::PointerConstraintsV1Middleware> instance, uint32_t object_id) -> std::shared_ptr<wayland::PointerConstraintsV1> override;
     auto create_zwp_primary_selection_device_manager_v1(rust::Box<wayland::WaylandClient> client, rust::Box<wayland::PrimarySelectionDeviceManagerV1Middleware> instance, uint32_t object_id) -> std::shared_ptr<wayland::PrimarySelectionDeviceManagerV1> override;
-    auto create_zwp_primary_selection_offer_v1(rust::Box<wayland::WaylandClient> client, rust::Box<wayland::PrimarySelectionOfferV1Middleware> instance, uint32_t object_id) -> std::shared_ptr<wayland::PrimarySelectionOfferV1> override;
     auto create_zwp_relative_pointer_manager_v1(rust::Box<wayland::WaylandClient> client, rust::Box<wayland::RelativePointerManagerV1Middleware> instance, uint32_t object_id) -> std::shared_ptr<wayland::RelativePointerManagerV1> override;
     auto create_org_kde_kwin_server_decoration_manager(rust::Box<wayland::WaylandClient> client, rust::Box<wayland::ServerDecorationManagerMiddleware> instance, uint32_t object_id) -> std::shared_ptr<wayland::ServerDecorationManager> override;
     auto create_zwp_text_input_manager_v1(rust::Box<wayland::WaylandClient> client, rust::Box<wayland::TextInputManagerV1Middleware> instance, uint32_t object_id) -> std::shared_ptr<wayland::TextInputManagerV1> override;
@@ -190,13 +186,11 @@ public:
     auto create_zwp_virtual_keyboard_manager_v1(rust::Box<wayland::WaylandClient> client, rust::Box<wayland::VirtualKeyboardManagerV1Middleware> instance, uint32_t object_id) -> std::shared_ptr<wayland::VirtualKeyboardManagerV1> override;
     auto create_wl_compositor(rust::Box<wayland::WaylandClient> client, rust::Box<wayland::CompositorMiddleware> instance, uint32_t object_id) -> std::shared_ptr<wayland::Compositor> override;
     auto create_wl_shm(rust::Box<wayland::WaylandClient> client, rust::Box<wayland::ShmMiddleware> instance, uint32_t object_id) -> std::shared_ptr<wayland::Shm> override;
-    auto create_wl_data_offer(rust::Box<wayland::WaylandClient> client, rust::Box<wayland::DataOfferMiddleware> instance, uint32_t object_id) -> std::shared_ptr<wayland::DataOffer> override;
     auto create_wl_data_device_manager(rust::Box<wayland::WaylandClient> client, rust::Box<wayland::DataDeviceManagerMiddleware> instance, uint32_t object_id) -> std::shared_ptr<wayland::DataDeviceManager> override;
     auto create_wl_shell(rust::Box<wayland::WaylandClient> client, rust::Box<wayland::ShellMiddleware> instance, uint32_t object_id) -> std::shared_ptr<wayland::Shell> override;
     auto create_wl_seat(rust::Box<wayland::WaylandClient> client, rust::Box<wayland::SeatMiddleware> instance, uint32_t object_id) -> std::shared_ptr<wayland::Seat> override;
     auto create_wl_subcompositor(rust::Box<wayland::WaylandClient> client, rust::Box<wayland::SubcompositorMiddleware> instance, uint32_t object_id) -> std::shared_ptr<wayland::Subcompositor> override;
     auto create_zwlr_foreign_toplevel_manager_v1(rust::Box<wayland::WaylandClient> client, rust::Box<wayland::ForeignToplevelManagerV1Middleware> instance, uint32_t object_id) -> std::shared_ptr<wayland::ForeignToplevelManagerV1> override;
-    auto create_zwlr_foreign_toplevel_handle_v1(rust::Box<wayland::WaylandClient> client, rust::Box<wayland::ForeignToplevelHandleV1Middleware> instance, uint32_t object_id) -> std::shared_ptr<wayland::ForeignToplevelHandleV1> override;
     auto create_zwlr_layer_shell_v1(rust::Box<wayland::WaylandClient> client, rust::Box<wayland::LayerShellV1Middleware> instance, uint32_t object_id) -> std::shared_ptr<wayland::LayerShellV1> override;
     auto create_zwlr_screencopy_manager_v1(rust::Box<wayland::WaylandClient> client, rust::Box<wayland::ScreencopyManagerV1Middleware> instance, uint32_t object_id) -> std::shared_ptr<wayland::ScreencopyManagerV1> override;
     auto create_zwlr_virtual_pointer_manager_v1(rust::Box<wayland::WaylandClient> client, rust::Box<wayland::VirtualPointerManagerV1Middleware> instance, uint32_t object_id) -> std::shared_ptr<wayland::VirtualPointerManagerV1> override;
