@@ -73,6 +73,7 @@ pub fn generate_ffi(protocols: &[WaylandProtocol], builders: &[CppBuilder]) -> T
                 fn socket_fd(self: &WaylandClient) -> Result<i32>;
                 fn name(self: &WaylandClient) -> Result<String>;
                 fn kill(self: &WaylandClient, object_id: u32, code: u32, message: &CxxString);
+                fn is_disconnected(self: &WaylandClient) -> bool;
 
                 type WaylandClientId;
                 fn equals(self: &WaylandClientId, id: &Box<WaylandClientId>) -> bool;
