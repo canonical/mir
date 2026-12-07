@@ -62,6 +62,7 @@ dlopen
 dma
 dmabuf
 don'ts
+downcasts
 Doxygen
 DRM
 DRMFormat

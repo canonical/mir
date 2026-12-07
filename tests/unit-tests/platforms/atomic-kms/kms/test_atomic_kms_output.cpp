@@ -51,6 +51,7 @@ namespace
 {
 constexpr char const* drm_device{"/dev/dri/card0"};
 constexpr uint32_t no_flags{0};
+constexpr int commit_success{0};
 constexpr int mode_width{1920};
 constexpr int mode_height{1080};
 geom::Size const requested_mode_size{mode_width, mode_height};
@@ -343,6 +344,36 @@ public:
              {{request.overlay.id, ids.zpos}, request.expected_overlay_zpos}});
         return properties;
     }
+
+    auto with_overlay_disabled(std::map<AtomicPropertyKey, uint64_t> properties) const
+        -> std::map<AtomicPropertyKey, uint64_t>
+    {
+        mt::PlanePropertyIds const ids{legal_overlay.id};
+        properties[{legal_overlay.id, ids.fb_id}] = 0;
+        properties[{legal_overlay.id, ids.crtc_id}] = 0;
+        return properties;
+    }
+
+    auto present_tracked_overlay(mga::AtomicKMSOutput& output_under_test) -> std::weak_ptr<mg::FBHandle const>
+    {
+        auto const state = mixed_state(legal_overlay.id);
+        std::weak_ptr<mg::FBHandle const> weak_overlay = state.client_planes().front().framebuffer;
+        EXPECT_TRUE(output_under_test.page_flip(state));
+        return weak_overlay;
+    }
+
+    void expect_modeset_commit(
+        std::map<AtomicPropertyKey, uint64_t> expected_properties,
+        int result)
+    {
+        EXPECT_CALL(
+            mock_drm,
+            drmModeAtomicCommit(
+                mtd::IsFdOfDevice(drm_device),
+                mtd::AtomicRequestWith(Eq(std::move(expected_properties))),
+                DRM_MODE_ATOMIC_ALLOW_MODESET))
+            .WillOnce(Return(result));
+    }
 };
 
 class AtomicKMSMixedRequestTest : public AtomicKMSMixedPresentationTest, public WithParamInterface<MixedRequestCase>
@@ -362,6 +393,44 @@ class AtomicKMSMixedRejectionTest : public AtomicKMSMixedPresentationTest,
                                     public WithParamInterface<MixedPresentationRejectionCase>
 {
 };
+
+auto page_flip_disabling_the_overlay(AtomicKMSMixedPresentationTest const& fixture)
+    -> std::map<AtomicPropertyKey, uint64_t>
+{
+    return fixture.with_overlay_disabled(
+        fixture.primary_request_properties({.framebuffer_id = AtomicKMSOutputTest::flip_framebuffer_id}));
+}
+
+auto page_flip_keeping_the_overlay(AtomicKMSMixedPresentationTest const& fixture)
+    -> std::map<AtomicPropertyKey, uint64_t>
+{
+    return fixture.mixed_request_properties(MixedRequestCase{
+        .name = "higher_id_overlay_shares_primary_zpos",
+        .overlay = legal_overlay,
+        .expected_overlay_zpos = AtomicKMSOutputTest::primary_zpos});
+}
+
+void present_initial_mixed_frame(
+    AtomicKMSMixedPresentationTest& fixture,
+    mga::AtomicKMSOutput& output_under_test)
+{
+    ASSERT_THAT(output_under_test.plane_capabilities(), NotNull());
+    EXPECT_CALL(
+        fixture.mock_drm,
+        drmModeAtomicCommit(
+            mtd::IsFdOfDevice(drm_device),
+            mtd::AtomicRequestWith(Eq(page_flip_keeping_the_overlay(fixture))),
+            no_flags));
+    ASSERT_TRUE(output_under_test.page_flip(fixture.mixed_state(legal_overlay.id)));
+    Mock::VerifyAndClearExpectations(&fixture.mock_drm);
+}
+
+auto set_crtc_disabling_the_overlay(AtomicKMSMixedPresentationTest const& fixture)
+    -> std::map<AtomicPropertyKey, uint64_t>
+{
+    return fixture.with_overlay_disabled(fixture.primary_request_properties(
+        {.framebuffer_id = AtomicKMSOutputTest::primary_framebuffer_id, .activate_crtc = true}));
+}
 }
 
 TEST_F(AtomicKMSOutputTest, set_crtc_preserves_primary_request_and_modeset_flag)
@@ -386,17 +455,17 @@ TEST_F(AtomicKMSOutputTest, page_flip_preserves_primary_request_and_uses_normal_
     EXPECT_CALL(
         mock_drm, drmModeAtomicCommit(mtd::IsFdOfDevice(drm_device), mtd::AtomicRequestWith(Eq(properties)), no_flags));
 
-    StubFramebuffer framebuffer{flip_framebuffer_id};
-    EXPECT_TRUE(output_under_test->page_flip(framebuffer));
+    EXPECT_TRUE(output_under_test->page_flip(
+        mga::PresentationState::full_scene(std::make_shared<StubFramebuffer>(flip_framebuffer_id))));
 }
 
 TEST_P(AtomicKMSFramebufferSizeTest, page_flip_rejects_mismatch_without_allocating_request)
 {
     auto output_under_test = output();
-    StubFramebuffer framebuffer{flip_framebuffer_id, GetParam().size};
+    auto const framebuffer = std::make_shared<StubFramebuffer>(flip_framebuffer_id, GetParam().size);
     EXPECT_CALL(mock_drm, drmModeAtomicAlloc()).Times(0);
 
-    EXPECT_FALSE(output_under_test->page_flip(framebuffer));
+    EXPECT_FALSE(output_under_test->page_flip(mga::PresentationState::full_scene(framebuffer)));
 }
 
 INSTANTIATE_TEST_SUITE_P(
@@ -467,6 +536,103 @@ INSTANTIATE_TEST_SUITE_P(
         DisableCase{"RefreshDisconnectedConnector", &mga::AtomicKMSOutput::refresh_hardware_state, true}),
     [](TestParamInfo<DisableCase> const& info) { return std::string{info.param.name}; });
 
+// A failed disable leaves the old state on screen, so the output keeps the overlay framebuffer
+// and resubmits the full disable on the next call. Promotion stops meanwhile.
+TEST_F(AtomicKMSMixedPresentationTest, clear_crtc_without_drm_master_keeps_the_overlay_until_retry_succeeds)
+{
+    add_overlay_plane(legal_overlay);
+    auto output_under_test = output();
+    ASSERT_THAT(output_under_test->plane_capabilities(), NotNull());
+    auto const weak_overlay = present_tracked_overlay(*output_under_test);
+
+    expect_modeset_commit(with_overlay_disabled(disabled_properties()), -EACCES);
+    output_under_test->clear_crtc();
+    Mock::VerifyAndClearExpectations(&mock_drm);
+    EXPECT_FALSE(weak_overlay.expired());
+    EXPECT_THAT(output_under_test->plane_capabilities(), IsNull());
+
+    expect_modeset_commit(with_overlay_disabled(disabled_properties()), commit_success);
+    output_under_test->clear_crtc();
+    EXPECT_TRUE(weak_overlay.expired());
+}
+
+TEST_F(AtomicKMSMixedPresentationTest, reset_disconnected_output_keeps_the_overlay_until_retry_succeeds)
+{
+    add_overlay_plane(legal_overlay);
+    auto output_under_test = output();
+    ASSERT_THAT(output_under_test->plane_capabilities(), NotNull());
+    auto const weak_overlay = present_tracked_overlay(*output_under_test);
+
+    connector().connection = DRM_MODE_DISCONNECTED;
+    expect_modeset_commit(with_overlay_disabled(disabled_properties()), -EIO);
+    output_under_test->reset();
+    Mock::VerifyAndClearExpectations(&mock_drm);
+    EXPECT_FALSE(weak_overlay.expired());
+    EXPECT_THAT(output_under_test->plane_capabilities(), IsNull());
+
+    expect_modeset_commit(with_overlay_disabled(disabled_properties()), commit_success);
+    output_under_test->reset();
+    EXPECT_TRUE(weak_overlay.expired());
+}
+
+TEST_F(AtomicKMSMixedPresentationTest, refresh_disconnected_output_keeps_the_overlay_until_retry_succeeds)
+{
+    add_overlay_plane(legal_overlay);
+    auto output_under_test = output();
+    ASSERT_THAT(output_under_test->plane_capabilities(), NotNull());
+    auto const weak_overlay = present_tracked_overlay(*output_under_test);
+
+    connector().connection = DRM_MODE_DISCONNECTED;
+    expect_modeset_commit(with_overlay_disabled(disabled_properties()), -EIO);
+    output_under_test->refresh_hardware_state();
+    Mock::VerifyAndClearExpectations(&mock_drm);
+    EXPECT_FALSE(weak_overlay.expired());
+    EXPECT_THAT(output_under_test->plane_capabilities(), IsNull());
+
+    expect_modeset_commit(with_overlay_disabled(disabled_properties()), commit_success);
+    output_under_test->refresh_hardware_state();
+    EXPECT_TRUE(weak_overlay.expired());
+}
+
+// The CRTC still scans out the overlay after a reset, so its framebuffer must stay alive until
+// the next set_crtc() disables it.
+TEST_F(AtomicKMSMixedPresentationTest, reset_keeps_the_overlay_until_set_crtc_disables_it)
+{
+    add_overlay_plane(legal_overlay);
+    auto output_under_test = output();
+    auto const weak_overlay = present_tracked_overlay(*output_under_test);
+
+    output_under_test->reset();
+    EXPECT_FALSE(weak_overlay.expired());
+
+    expect_modeset_commit(set_crtc_disabling_the_overlay(*this), commit_success);
+    EXPECT_TRUE(output_under_test->set_crtc(StubFramebuffer{primary_framebuffer_id}));
+    EXPECT_TRUE(weak_overlay.expired());
+}
+
+// A failed page flip drops the CRTC record but leaves the overlay programmed, so resetting the
+// output once it is unplugged must disable the overlay and keep its framebuffer until that succeeds.
+TEST_F(AtomicKMSMixedPresentationTest, reset_keeps_the_overlay_left_by_a_failed_page_flip_until_disable_succeeds)
+{
+    add_overlay_plane(legal_overlay);
+    auto output_under_test = output();
+    auto const weak_overlay = present_tracked_overlay(*output_under_test);
+
+    EXPECT_CALL(mock_drm, drmModeAtomicCommit(_, _, no_flags)).WillOnce(Return(-EIO));
+    ASSERT_FALSE(output_under_test->page_flip(mixed_state(legal_overlay.id)));
+    Mock::VerifyAndClearExpectations(&mock_drm);
+
+    connector().connection = DRM_MODE_DISCONNECTED;
+    expect_modeset_commit(with_overlay_disabled({}), -EIO);
+    output_under_test->reset();
+    Mock::VerifyAndClearExpectations(&mock_drm);
+    EXPECT_FALSE(weak_overlay.expired());
+
+    expect_modeset_commit(with_overlay_disabled({}), commit_success);
+    output_under_test->reset();
+    EXPECT_TRUE(weak_overlay.expired());
+}
+
 TEST_F(AtomicKMSOutputTest, set_crtc_commit_failure_returns_false)
 {
     auto output_under_test = output();
@@ -495,8 +661,8 @@ TEST_F(AtomicKMSOutputTest, page_flip_commit_failure_returns_false)
             no_flags))
         .WillOnce(Return(-EIO));
 
-    StubFramebuffer framebuffer{flip_framebuffer_id};
-    EXPECT_FALSE(output_under_test->page_flip(framebuffer));
+    EXPECT_FALSE(output_under_test->page_flip(
+        mga::PresentationState::full_scene(std::make_shared<StubFramebuffer>(flip_framebuffer_id))));
 }
 
 TEST_F(AtomicKMSOutputTest, initial_capabilities_match_crtc_and_primary_plane)
@@ -512,13 +678,13 @@ TEST_F(AtomicKMSOutputTest, failed_flip_clears_capabilities_until_rediscovered)
 {
     auto output_under_test = output();
     EXPECT_CALL(mock_drm, drmModeAtomicCommit(_, _, no_flags)).WillOnce(Return(-EIO));
-    StubFramebuffer framebuffer{flip_framebuffer_id};
-    EXPECT_FALSE(output_under_test->page_flip(framebuffer));
+    auto const framebuffer = std::make_shared<StubFramebuffer>(flip_framebuffer_id);
+    EXPECT_FALSE(output_under_test->page_flip(mga::PresentationState::full_scene(framebuffer)));
     EXPECT_THAT(output_under_test->plane_capabilities(), IsNull());
 
     EXPECT_CALL(mock_drm, drmModeGetPropertyBlob(_, plane_formats_blob_id)).Times(1);
     EXPECT_CALL(mock_drm, drmModeAtomicCommit(_, _, DRM_MODE_ATOMIC_ALLOW_MODESET));
-    EXPECT_TRUE(output_under_test->set_crtc(framebuffer));
+    EXPECT_TRUE(output_under_test->set_crtc(*framebuffer));
     EXPECT_THAT(output_under_test->plane_capabilities(), NotNull());
 }
 
@@ -672,4 +838,75 @@ TEST_F(AtomicKMSMixedPresentationTest, failed_test_commit_returns_false_and_keep
 
     EXPECT_FALSE(output_under_test->test_presentation(mixed_state(legal_overlay.id)));
     EXPECT_THAT(output_under_test->plane_capabilities(), NotNull());
+}
+
+TEST_F(AtomicKMSMixedPresentationTest, full_scene_page_flip_disables_previously_enabled_overlay)
+{
+    add_overlay_plane(legal_overlay);
+    auto output_under_test = output();
+    ASSERT_NO_FATAL_FAILURE(present_initial_mixed_frame(*this, *output_under_test));
+
+    EXPECT_CALL(
+        mock_drm,
+        drmModeAtomicCommit(
+            mtd::IsFdOfDevice(drm_device),
+            mtd::AtomicRequestWith(Eq(page_flip_disabling_the_overlay(*this))),
+            no_flags));
+    EXPECT_TRUE(output_under_test->page_flip(mga::PresentationState::full_scene(
+        std::make_shared<StubFramebuffer>(flip_framebuffer_id))));
+}
+
+TEST_F(AtomicKMSMixedPresentationTest, set_crtc_disables_previously_enabled_overlay)
+{
+    add_overlay_plane(legal_overlay);
+    auto output_under_test = output();
+    ASSERT_NO_FATAL_FAILURE(present_initial_mixed_frame(*this, *output_under_test));
+
+    EXPECT_CALL(
+        mock_drm,
+        drmModeAtomicCommit(
+            mtd::IsFdOfDevice(drm_device),
+            mtd::AtomicRequestWith(Eq(set_crtc_disabling_the_overlay(*this))),
+            DRM_MODE_ATOMIC_ALLOW_MODESET));
+    EXPECT_TRUE(output_under_test->set_crtc(StubFramebuffer{primary_framebuffer_id}));
+}
+
+TEST_F(AtomicKMSMixedPresentationTest, mixed_page_flip_keeps_reused_overlay_enabled)
+{
+    add_overlay_plane(legal_overlay);
+    auto output_under_test = output();
+    ASSERT_NO_FATAL_FAILURE(present_initial_mixed_frame(*this, *output_under_test));
+
+    EXPECT_CALL(
+        mock_drm,
+        drmModeAtomicCommit(
+            mtd::IsFdOfDevice(drm_device),
+            mtd::AtomicRequestWith(Eq(page_flip_keeping_the_overlay(*this))),
+            no_flags));
+    EXPECT_TRUE(output_under_test->page_flip(mixed_state(legal_overlay.id)));
+}
+
+TEST_F(AtomicKMSMixedPresentationTest, failing_full_scene_page_flip_then_setting_crtc_disables_the_overlay)
+{
+    add_overlay_plane(legal_overlay);
+    auto output_under_test = output();
+    ASSERT_NO_FATAL_FAILURE(present_initial_mixed_frame(*this, *output_under_test));
+
+    EXPECT_CALL(
+        mock_drm,
+        drmModeAtomicCommit(
+            mtd::IsFdOfDevice(drm_device),
+            mtd::AtomicRequestWith(Eq(page_flip_disabling_the_overlay(*this))),
+            no_flags))
+        .WillOnce(Return(-EIO));
+    EXPECT_FALSE(output_under_test->page_flip(mga::PresentationState::full_scene(
+        std::make_shared<StubFramebuffer>(flip_framebuffer_id))));
+
+    EXPECT_CALL(
+        mock_drm,
+        drmModeAtomicCommit(
+            mtd::IsFdOfDevice(drm_device),
+            mtd::AtomicRequestWith(Eq(set_crtc_disabling_the_overlay(*this))),
+            DRM_MODE_ATOMIC_ALLOW_MODESET));
+    EXPECT_TRUE(output_under_test->set_crtc(StubFramebuffer{primary_framebuffer_id}));
 }

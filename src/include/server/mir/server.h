@@ -17,17 +17,18 @@
 #ifndef MIR_SERVER_H_
 #define MIR_SERVER_H_
 
+#include <mir/frontend/wayland.h>
 #include <mir/graphics/display_configuration.h>
 #include <mir/shell/window_manager_builder.h>
 #include <mir_toolkit/common.h>
 
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <optional>
 #include <vector>
 
 struct wl_display;
-struct wl_resource;
 namespace mir::wayland { class Client; }
 
 namespace mir
@@ -69,6 +70,7 @@ class Session;
 class SessionLock;
 class SceneReport;
 class TextInputHub;
+class Surface;
 }
 namespace input
 {
@@ -261,6 +263,9 @@ public:
 
     /// Sets an override functor for creating the compositor.
     void override_the_compositor(Builder<compositor::Compositor> const& compositor_builder);
+
+    /// Sets an override functor for creating the compositor report.
+    void override_the_compositor_report(Builder<compositor::CompositorReport> const& compositor_report_builder);
 
     /// Sets an override functor for creating the cursor images.
     void override_the_cursor_images(Builder<input::CursorImages> const& cursor_images_builder);
@@ -479,7 +484,20 @@ public:
     /// It can be passed to another process, or used with wl_display_connect_to_fd()
     auto open_wayland_client_socket() -> Fd;
 
-    void run_on_wayland_display(std::function<void(wl_display*)> const& functor);
+    /// Run the supplied functor on the Wayland event-loop thread. Must only be
+    /// called while the server is running.
+    ///
+    /// Intended for test/integration tooling.
+    void run_on_wayland_thread(std::function<void()> const& functor);
+
+    /// Resolve the [scene::Surface] identified by \p session and \p id.
+    ///
+    /// Intended for test/integration tooling.
+    ///
+    /// \returns the surface, or `nullptr` if it cannot be found
+    auto scene_surface_for_wayland_surface(scene::Session const& session, frontend::WlObjectId id) const
+        -> std::shared_ptr<scene::Surface>;
+
     void add_wayland_extension(
         std::string const& name,
         std::function<std::shared_ptr<void>(

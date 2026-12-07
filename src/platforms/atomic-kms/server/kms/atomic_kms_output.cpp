@@ -32,8 +32,11 @@
 #include <drm_fourcc.h>
 #include <drm_mode.h>
 #include <algorithm>
+#include <concepts>
+#include <ranges>
 #include <span>
 #include <string_view>
+#include <vector>
 
 #include <boost/throw_exception.hpp>
 #include <system_error>
@@ -90,6 +93,40 @@ void add_plane_scanout(
     update.add_property(plane_props, "CRTC_Y", destination.top_left.y.as_int());
     update.add_property(plane_props, "CRTC_W", destination.size.width.as_uint32_t());
     update.add_property(plane_props, "CRTC_H", destination.size.height.as_uint32_t());
+}
+
+auto overlays_retired_by(
+    std::span<mga::ClientPlaneAssignment const> current_overlays,
+    mga::PresentationState const& next_state)
+{
+    return current_overlays
+        | std::views::transform(&mga::ClientPlaneAssignment::plane)
+        | std::views::filter([&next_state](mga::PlaneId const id) {
+            return std::ranges::none_of(
+                next_state.client_planes(),
+                [id](mga::ClientPlaneAssignment const& assignment) { return assignment.plane == id; });
+        });
+}
+
+template<std::ranges::view R>
+    requires std::ranges::input_range<R> && std::same_as<std::ranges::range_value_t<R>, mga::PlaneId>
+void add_overlay_disable_properties(
+    mga::AtomicUpdate& update,
+    mir::Fd const& drm_fd,
+    R overlays)
+{
+    for (auto const id : overlays)
+    {
+        mgk::ObjectProperties plane_props{drm_fd, id, DRM_MODE_OBJECT_PLANE};
+        update.add_property(plane_props, "FB_ID", 0);
+        update.add_property(plane_props, "CRTC_ID", 0);
+    }
+}
+
+auto matches_crtc_size(drmModeCrtc const& crtc, mg::FBHandle const& primary) -> bool
+{
+    return crtc.width == primary.size().width.as_uint32_t() &&
+        crtc.height == primary.size().height.as_uint32_t();
 }
 
 class PropertyBlobData
@@ -199,7 +236,8 @@ mga::AtomicKMSOutput::AtomicKMSOutput(
           .mode = nullptr,
           .crtc_props = nullptr,
           .plane_props = nullptr,
-          .connector_props = nullptr
+          .connector_props = nullptr,
+          .current_overlays = {}
       }},
       saved_crtc(),
       using_saved_crtc{true}
@@ -253,13 +291,22 @@ void mga::AtomicKMSOutput::reset()
             update.add_property(*conf->plane_props, "FB_ID", 0);
             update.add_property(*conf->plane_props, "CRTC_ID", 0);
 
-            if (auto err = update.commit(drm_fd(), DRM_MODE_ATOMIC_ALLOW_MODESET))
+            if (auto err = commit_disabling_overlays(update, *conf))
             {
                 mir::log_warning("Failed to release resources for disconnected output: %s (%i)", mir::errno_to_cstr(-err), -err);
+                /* The output still owns its CRTC and planes, so keep that state and stop promoting. */
+                conf->plane_capabilities = nullptr;
+                return;
             }
-
-            conf->crtc_props = nullptr;
-            conf->plane_props = nullptr;
+            else
+            {
+                conf->crtc_props = nullptr;
+                conf->plane_props = nullptr;
+            }
+        }
+        else if (!conf->current_crtc)
+        {
+            retire_overlays_without_crtc(*conf);
         }
     }
     catch (std::exception const& e)
@@ -342,7 +389,7 @@ bool mga::AtomicKMSOutput::set_crtc(FBHandle const& fb)
     update.add_property(*conf->plane_props, "CRTC_ID", conf->current_crtc->crtc_id);
     update.add_property(*conf->plane_props, "FB_ID", fb);
 
-    auto ret = update.commit(drm_fd_, DRM_MODE_ATOMIC_ALLOW_MODESET);
+    auto const ret = commit_disabling_overlays(update, *conf);
     if (ret)
     {
         mir::log_error("Failed to set CRTC: %s (%i)", mir::errno_to_cstr(-ret), -ret);
@@ -395,7 +442,7 @@ void mga::AtomicKMSOutput::clear_crtc()
     update.add_property(*conf->plane_props, "FB_ID", 0);
     update.add_property(*conf->plane_props, "CRTC_ID", 0);
 
-    auto result = update.commit(drm_fd_, DRM_MODE_ATOMIC_ALLOW_MODESET);
+    auto const result = commit_disabling_overlays(update, *conf);
     if (result)
     {
         if (result == -EACCES || result == -EPERM)
@@ -406,24 +453,26 @@ void mga::AtomicKMSOutput::clear_crtc()
              * revoked device access before notifying us.
              *
              * Whatever we're switching to can handle the CRTCs; this should not be fatal.
+             * Losing DRM master does not prove that scanout stopped, so keep ownership of the
+             * CRTC and planes and stop promoting.
              */
             mir::log_info("Couldn't clear output %s (drmModeSetCrtc: %s (%i))",
                 mgk::connector_name(conf->connector).c_str(),
                 mir::errno_to_cstr(-result),
                 -result);
+            conf->plane_capabilities = nullptr;
+            return;
         }
-        else
-        {
-            MIR_FATAL_ERROR("Couldn't clear output {} (drmModeSetCrtc = {})",
-                        mgk::connector_name(conf->connector), result);
-        }
+
+        MIR_FATAL_ERROR("Couldn't clear output {} (drmModeSetCrtc = {})",
+                    mgk::connector_name(conf->connector), result);
     }
 
     conf->current_crtc = nullptr;
     conf->plane_capabilities = nullptr;
 }
 
-bool mga::AtomicKMSOutput::page_flip(FBHandle const& fb)
+bool mga::AtomicKMSOutput::page_flip(PresentationState const& state)
 {
     auto conf = configuration.lock();
     if (!ensure_crtc(*conf))
@@ -433,25 +482,23 @@ bool mga::AtomicKMSOutput::page_flip(FBHandle const& fb)
         return false;
     }
 
-    auto const crtc_width = conf->current_crtc->width;
-    auto const crtc_height = conf->current_crtc->height;
-
-    auto const fb_width = fb.size().width.as_uint32_t();
-    auto const fb_height = fb.size().height.as_uint32_t();
-
-    if ((crtc_width != fb_width) || (crtc_height != fb_height))
+    if (!matches_crtc_size(*conf->current_crtc, state.primary()))
     {
         /* If the submitted FB isn't the same size as the output, we need
          * a modeset, which can't be done as a pageflip.
          *
-         * The calling code should detect a failure to pagefilp, and fall back
-         * on `set_crtc`.
+         * The calling code should detect a failure to pageflip, and fall back
+         * on `set_crtc` if there are no client planes to present.
          */
         return false;
     }
 
     AtomicUpdate update;
-    add_primary_properties(update, *conf, fb);
+    if (!try_add_plane_presentation_properties(update, *conf, state))
+    {
+        return false;
+    }
+    add_primary_properties(update, *conf, state.primary());
 
     auto ret = update.commit(drm_fd_, 0);
     if (ret)
@@ -461,6 +508,8 @@ bool mga::AtomicKMSOutput::page_flip(FBHandle const& fb)
         conf->plane_capabilities = nullptr;
         return false;
     }
+
+    conf->current_overlays = std::ranges::to<std::vector>(state.client_planes());
 
     using_saved_crtc = false;
     return true;
@@ -476,23 +525,50 @@ bool mga::AtomicKMSOutput::test_presentation(PresentationState const& state)
         return false;
     }
 
-    auto const& primary = state.primary();
-    if ((conf->current_crtc->width != primary.size().width.as_uint32_t()) ||
-        (conf->current_crtc->height != primary.size().height.as_uint32_t()))
+    if (!matches_crtc_size(*conf->current_crtc, state.primary()))
     {
         return false;
     }
 
     AtomicUpdate update;
-    add_primary_properties(update, *conf, primary);
+    if (!try_add_plane_presentation_properties(update, *conf, state))
+    {
+        return false;
+    }
+    add_primary_properties(update, *conf, state.primary());
 
-    auto const& caps = *conf->plane_capabilities;
+    auto const ret = update.commit(drm_fd_, DRM_MODE_ATOMIC_TEST_ONLY);
+    if (ret)
+    {
+        mir::log_debug(
+            "Output %s rejected mixed presentation: %s (%i)",
+            mgk::connector_name(conf->connector).c_str(),
+            mir::errno_to_cstr(-ret),
+            -ret);
+        return false;
+    }
+
+    return true;
+}
+
+auto mga::AtomicKMSOutput::try_add_plane_presentation_properties(
+    AtomicUpdate& update,
+    Configuration const& conf,
+    PresentationState const& state) const -> bool
+{
+    // Nullable when client planes are absent: ensure_crtc() may have failed to discover them.
+    auto const* const caps = conf.plane_capabilities.get();
+    if (!state.client_planes().empty() && !caps)
+    {
+        return false;
+    }
+
     for (auto const& assignment : state.client_planes())
     {
         // configure_locked() may have rediscovered the capabilities since planning, so look the plane up again.
         auto const plane_iter = std::ranges::find_if(
-            caps.overlays, [&assignment](auto const& candidate) { return candidate.id == assignment.plane; });
-        if (plane_iter == caps.overlays.end())
+            caps->overlays, [&assignment](auto const& candidate) { return candidate.id == assignment.plane; });
+        if (plane_iter == caps->overlays.end())
         {
             return false;
         }
@@ -508,7 +584,7 @@ bool mga::AtomicKMSOutput::test_presentation(PresentationState const& state)
         mgk::ObjectProperties plane_props{drm_fd_, plane.id, DRM_MODE_OBJECT_PLANE};
 
         add_plane_scanout(
-            update, plane_props, conf->current_crtc->crtc_id, fb, {}, {assignment.destination, fb.size()});
+            update, plane_props, conf.current_crtc->crtc_id, fb, {}, {assignment.destination, fb.size()});
 
         if (plane.alpha_max)
         {
@@ -529,22 +605,45 @@ bool mga::AtomicKMSOutput::test_presentation(PresentationState const& state)
             update.add_property(
                 plane_props,
                 "zpos",
-                std::max(plane.zpos.min, caps.primary.zpos.current + (plane.id > caps.primary.id ? 0 : 1)));
+                std::max(plane.zpos.min, caps->primary.zpos.current + (plane.id > caps->primary.id ? 0 : 1)));
         }
     }
 
-    auto const ret = update.commit(drm_fd_, DRM_MODE_ATOMIC_TEST_ONLY);
-    if (ret)
+    // KMS plane state persists across commits; detach any current overlays not reused by state.
+    add_overlay_disable_properties(update, drm_fd_, overlays_retired_by(conf.current_overlays, state));
+    return true;
+}
+
+auto mga::AtomicKMSOutput::commit_disabling_overlays(AtomicUpdate& update, Configuration& conf) -> int
+{
+    add_overlay_disable_properties(
+        update, drm_fd_, conf.current_overlays | std::views::transform(&ClientPlaneAssignment::plane));
+
+    auto const result = update.commit(drm_fd_, DRM_MODE_ATOMIC_ALLOW_MODESET);
+    if (result == 0)
     {
-        mir::log_debug(
-            "Output %s rejected mixed presentation: %s (%i)",
-            mgk::connector_name(conf->connector).c_str(),
-            mir::errno_to_cstr(-ret),
-            -ret);
-        return false;
+        conf.current_overlays.clear();
+    }
+    return result;
+}
+
+void mga::AtomicKMSOutput::retire_overlays_without_crtc(Configuration& conf)
+{
+    /* Overlays can outlive the CRTC record (e.g. after a failed page flip); disable them on their own. */
+    if (conf.current_crtc || conf.current_overlays.empty())
+    {
+        return;
     }
 
-    return true;
+    AtomicUpdate update;
+    if (auto err = commit_disabling_overlays(update, conf))
+    {
+        mir::log_warning(
+            "Failed to retire overlays for output %s: %s (%i)",
+            mgk::connector_name(conf.connector).c_str(),
+            mir::errno_to_cstr(-err),
+            -err);
+    }
 }
 
 void mga::AtomicKMSOutput::set_cursor_image(gbm_bo* buffer)
@@ -735,7 +834,6 @@ void mga::AtomicKMSOutput::refresh_hardware_state()
 {
     auto conf = configuration.lock();
     conf->plane_capabilities = nullptr;
-    conf->current_plane = nullptr;
     conf->connector = kms::get_connector(drm_fd_, conf->connector->connector_id);
 
     if (conf->current_crtc && (conf->connector->connection != DRM_MODE_CONNECTED))
@@ -747,12 +845,21 @@ void mga::AtomicKMSOutput::refresh_hardware_state()
         update.add_property(*conf->plane_props, "FB_ID", 0);
         update.add_property(*conf->plane_props, "CRTC_ID", 0);
 
-        update.commit(drm_fd(), DRM_MODE_ATOMIC_ALLOW_MODESET);
-
-        conf->connector_props = nullptr;
-        conf->crtc_props = nullptr;
-        conf->plane_props = nullptr;
+        if (auto err = commit_disabling_overlays(update, *conf))
+        {
+            mir::log_warning("Failed to release resources for disconnected output: %s (%i)", mir::errno_to_cstr(-err), -err);
+            /* The output still owns its CRTC and planes, so keep that state. */
+            return;
+        }
+        else
+        {
+            conf->connector_props = nullptr;
+            conf->crtc_props = nullptr;
+            conf->plane_props = nullptr;
+        }
     }
+
+    conf->current_plane = nullptr;
     conf->current_crtc = nullptr;
 
     if (conf->connector->encoder_id)
