@@ -16,8 +16,11 @@
 
 #include <mir_test_framework/process.h>
 
+#include <mir/executor.h>
+
 #include <condition_variable>
 #include <mutex>
+#include <semaphore>
 
 #include <gtest/gtest.h>
 
@@ -158,5 +161,37 @@ TEST(Process,
     p->kill();
 
     EXPECT_TRUE(p->wait_for_termination().signalled());
+}
+
+// Regression test for GH Issue #5535
+TEST(Process,
+    a_child_exits_without_blocking_on_destructors_that_will_never_complete)
+{
+    auto wait_for_thread = std::make_shared<std::binary_semaphore>(0);
+    auto wait_for_fork = std::make_shared<std::binary_semaphore>(0);
+
+    /* ~ThreadPoolExecutor will wait for spawned work to complete
+     *
+     * We spawn some work, wait for it to start, then `fork`.
+     * The `ThreadPoolExecutor`'s state is preserved over fork, but
+     * the thread is not (and wouldn't be released by us setting the
+     * semaphore in *this* process, anyway).
+     */
+    thread_pool_executor.spawn(
+        [wait_for_thread, wait_for_fork]()
+        {
+            wait_for_thread->release();
+            wait_for_fork->acquire();
+        });
+
+    wait_for_thread->acquire();
+
+    auto p = mtf::fork_and_run_in_a_different_process(
+        MainFunctionFactory::an_empty_main_function,
+        ExitFunctionFactory::a_successful_exit_function);
+
+    wait_for_fork->release();
+
+    EXPECT_TRUE(p->wait_for_termination().succeeded());
 }
 }
