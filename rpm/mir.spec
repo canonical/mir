@@ -27,7 +27,7 @@
 %global miral_sover 8
 %global mircommon_sover 14
 %global mircore_sover 3
-%global miroil_sover 10
+%global miroil_sover 11
 %global mirplatform_sover 37
 %global mirserver_sover 71
 %global mirwayland_sover 7
@@ -336,6 +336,11 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/miral-shell.desktop
 %changelog
 * Thu Nov 26 2026 Mir CI Bot <mir-ci-bot@canonical.com> - 2.33.0~dev-1
 - Begin development for 2.33.0 release
+
+    - Update README to highlight Office Hours and provide examples of downstream projects
+      [#5381](https://github.com/canonical/mir/pull/5381)
+    - doc: update documentation on use of privileged Wayland extensions
+      [#5289](https://github.com/canonical/mir/pull/5289)
 
 
 * Wed Nov 04 2026 Mir CI Bot <mir-ci-bot@canonical.com> - 2.31.0-1

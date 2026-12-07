@@ -43,16 +43,15 @@ Build-Depends: cargo:native,
                librust-nix+event-dev (>= 0.30),
                librust-nix+poll-dev (<< 0.32),
                librust-nix+poll-dev (>= 0.30),
-               librust-prettyplease-0.2+default-dev,
                librust-proc-macro2-1+default-dev,
                librust-quick-xml+default-dev (>= 0.38),
                librust-quick-xml+serialize-dev (>= 0.38),
                librust-quote-1+default-dev,
                librust-serde-1+default-dev,
                librust-serde-1+derive-dev,
-               librust-syn-2+default-dev,
-               librust-syn-2+full-dev,
-               librust-syn-2+parsing-dev,
+               librust-syn+default-dev,
+               librust-syn+full-dev,
+               librust-syn+parsing-dev,
                librust-udev-0.9+default-dev,
                librust-wayland-backend+default-dev (>= 0.3.12),
                librust-wayland-scanner+default-dev (>= 0.31),
@@ -594,7 +593,7 @@ Description: Developer files for the Mir ABI-stable abstraction layer
  Contains header files required for development using the MirAL abstraction
  layer.
 
-Package: libmiroil10
+Package: libmiroil11
 Section: libs
 Architecture: linux-any
 Multi-Arch: same
@@ -611,7 +610,7 @@ Section: libdevel
 Architecture: linux-any
 Multi-Arch: same
 Pre-Depends: ${misc:Pre-Depends}
-Depends: libmiroil10 (= ${binary:Version}),
+Depends: libmiroil11 (= ${binary:Version}),
          ${misc:Depends},
 Description: Developer files for the Mir Lomiri compatibility library
  MirOil provides the Lomiri compatibility API.
