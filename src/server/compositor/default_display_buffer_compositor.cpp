@@ -90,18 +90,17 @@ bool try_bypass(
     mg::RenderableList const& renderable_list,
     mg::RenderingProvider::FramebufferProvider& fb_provider,
     mg::DisplaySink& display_sink,
-    MirOutputFilter filter,
-    glm::mat2 const& transform)
+    geom::Rectangle const& view_area)
 {
-    auto const can_present_directly = direct_presentation_allowed(filter, transform);
-    if (!can_present_directly)
+    // Only an empty scene or a single fullscreen renderable can bypass composition;
+    // multi-renderable and non-fullscreen scenes fall through to composition.
+    if (renderable_list.size() > 1 ||
+        (!renderable_list.empty() && renderable_list.front()->screen_position() != view_area))
         return false;
 
-    auto const display_elements =  import_display_elements(renderable_list, fb_provider);
-
+    auto const display_elements = import_display_elements(renderable_list, fb_provider);
     if (display_elements.size() != renderable_list.size())
         return false;
-
     return display_sink.overlay(display_elements);
 }
 }
@@ -155,8 +154,9 @@ bool mc::DefaultDisplayBufferCompositor::composite(mc::SceneElementSequence&& sc
 
     auto const filter = output_filter->filter();
     auto const transform = display_sink.transformation();
-    if (mode == CompositionMode::normal &&
-        try_bypass(renderable_list, *fb_provider, display_sink, filter, transform))
+    bool const direct_allowed = mode == CompositionMode::normal && direct_presentation_allowed(filter, transform);
+    bool const bypassed = direct_allowed && try_bypass(renderable_list, *fb_provider, display_sink, view_area);
+    if (bypassed)
     {
         report->renderables_in_frame(this, renderable_list);
         renderer->suspend();

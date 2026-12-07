@@ -467,11 +467,11 @@ TEST_P(IneligibleDefaultDisplayBufferCompositor, ineligible_output_is_composited
     auto framebuffer = std::make_unique<StubFramebuffer>(screen.size);
     auto const rendered_framebuffer = framebuffer.get();
 
-    EXPECT_CALL(mock_renderer, render(ContainerEq(mg::RenderableList{fullscreen, small})))
+    EXPECT_CALL(mock_renderer, render(ContainerEq(mg::RenderableList{fullscreen})))
         .WillOnce(Return(ByMove(std::move(framebuffer))));
     EXPECT_CALL(display_sink, set_next_image(Pointer(Eq(rendered_framebuffer))));
 
-    EXPECT_TRUE(compositor->composite(make_scene_elements({fullscreen, small}), mc::CompositionMode::normal));
+    EXPECT_TRUE(compositor->composite(make_scene_elements({fullscreen}), mc::CompositionMode::normal));
 }
 
 INSTANTIATE_TEST_SUITE_P(
