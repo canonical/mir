@@ -54,6 +54,14 @@ impl WaylandClient {
             .ok_or_else(|| "Failed to get client state".into())
     }
 
+    /// Whether the client has been disconnected (and its objects are being,
+    /// or have been, destroyed).
+    pub fn is_disconnected(&self) -> bool {
+        self.client
+            .get_data::<ClientState>()
+            .is_none_or(ClientState::is_disconnected)
+    }
+
     /// Retrieve the name of the client process, if available.
     ///
     /// This reads `/proc/{pid}/comm` to get the process name.
