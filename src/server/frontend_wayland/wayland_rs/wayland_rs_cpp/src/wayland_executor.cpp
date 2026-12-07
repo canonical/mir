@@ -20,6 +20,19 @@
 
 namespace mrs = mir::wayland_rs;
 
+thread_local mrs::WaylandExecutor const* mrs::WaylandExecutor::dispatching_executor{nullptr};
+
+mrs::WaylandExecutor::DispatchThread::DispatchThread(WaylandExecutor const& executor)
+    : previous{dispatching_executor}
+{
+    dispatching_executor = &executor;
+}
+
+mrs::WaylandExecutor::DispatchThread::~DispatchThread()
+{
+    dispatching_executor = previous;
+}
+
 mrs::WaylandExecutor::WaylandExecutor(mrs::WaylandServer& server)
     : server{server}
 {
@@ -27,6 +40,12 @@ mrs::WaylandExecutor::WaylandExecutor(mrs::WaylandServer& server)
 
 void mrs::WaylandExecutor::spawn(std::function<void()>&& work)
 {
+    if (dispatching_executor == this)
+    {
+        work();
+        return;
+    }
+
     bool need_signal;
     {
         std::lock_guard<std::mutex> lock{mutex};
