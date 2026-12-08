@@ -29,6 +29,7 @@ use std::option::Option;
 use std::os::fd::{AsRawFd, FromRawFd, RawFd};
 use std::os::unix::net::UnixStream;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Condvar, Mutex};
 use wayland_server::{
     backend::{ClientData, ClientId, DisconnectReason},
@@ -690,6 +691,7 @@ impl WaylandServer {
                 let _ = disconnect_tx.send((client_id, reason));
             }),
             socket_fd: stream.as_raw_fd(),
+            disconnected: AtomicBool::new(false),
         };
 
         match state.handle.insert_client(stream, Arc::new(client_state)) {
@@ -779,6 +781,7 @@ pub struct ServerState {
 pub struct ClientState {
     on_disconnect: Box<dyn Fn(ClientId, DisconnectReason) + Send + Sync>,
     socket_fd: std::os::fd::RawFd,
+    disconnected: AtomicBool,
 }
 
 impl ClientState {
@@ -786,12 +789,21 @@ impl ClientState {
     pub fn fd(&self) -> i32 {
         self.socket_fd
     }
+
+    /// Whether the client has been disconnected.
+    ///
+    /// This is set before the backend destroys the client's objects, so their
+    /// destructors can tell they are being torn down with the client.
+    pub fn is_disconnected(&self) -> bool {
+        self.disconnected.load(Ordering::Acquire)
+    }
 }
 
 impl ClientData for ClientState {
     fn initialized(&self, _client_id: ClientId) {}
 
     fn disconnected(&self, client_id: ClientId, reason: DisconnectReason) {
+        self.disconnected.store(true, Ordering::Release);
         (self.on_disconnect)(client_id, reason);
     }
 }

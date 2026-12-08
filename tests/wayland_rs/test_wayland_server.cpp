@@ -23,9 +23,11 @@
 
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <filesystem>
 #include <future>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <thread>
@@ -57,6 +59,46 @@ public:
 
 private:
     ClientCounts& counts;
+};
+
+/// Keeps the `WaylandClient` of each client the server adds.
+class CapturingNotificationHandler : public mrs::WaylandServerNotificationHandler
+{
+public:
+    void client_added(rust::Box<mrs::WaylandClient> client) override
+    {
+        std::lock_guard lock{mutex};
+        clients.push_back(std::move(client));
+        changed.notify_all();
+    }
+
+    void client_removed(rust::Box<mrs::WaylandClientId>) override
+    {
+        std::lock_guard lock{mutex};
+        ++removed;
+        changed.notify_all();
+    }
+
+    /// Wait for the first client to be added, and return it.
+    auto first_client() -> mrs::WaylandClient const&
+    {
+        std::unique_lock lock{mutex};
+        if (!changed.wait_for(lock, 5s, [this] { return !clients.empty(); }))
+            throw std::runtime_error{"No client was added"};
+        return *clients.front();
+    }
+
+    auto wait_for_removed(int count) -> bool
+    {
+        std::unique_lock lock{mutex};
+        return changed.wait_for(lock, 5s, [&] { return removed >= count; });
+    }
+
+private:
+    std::mutex mutex;
+    std::condition_variable changed;
+    std::vector<rust::Box<mrs::WaylandClient>> clients;
+    int removed{0};
 };
 
 /// A test fixture for exercising the `WaylandServer` lifecycle directly, in a
@@ -299,4 +341,24 @@ TEST_F(WaylandServerTest, stopping_the_server_disconnects_remaining_clients)
     EXPECT_THAT(counts.removed.load(), Eq(1));
     EXPECT_THAT(wl_display_roundtrip(display), Eq(-1));
     wl_display_disconnect(display);
+}
+
+TEST_F(WaylandServerTest, client_is_disconnected_once_its_connection_closes)
+{
+    auto handler_owned = std::make_unique<CapturingNotificationHandler>();
+    auto& handler = *handler_owned;
+    auto& server = create_server();
+    server.bind_socket(socket_name);
+    start(server, std::move(handler_owned));
+    auto const display = wl_display_connect(socket_name);
+    ASSERT_THAT(display, NotNull());
+    ASSERT_THAT(wl_display_roundtrip(display), Ge(0));
+    auto const& client = handler.first_client();
+
+    EXPECT_FALSE(client.is_disconnected());
+
+    wl_display_disconnect(display);
+    ASSERT_TRUE(handler.wait_for_removed(1));
+
+    EXPECT_TRUE(client.is_disconnected());
 }
