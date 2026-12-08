@@ -808,6 +808,11 @@ fn generate_dispatch_impl(
                     let mut guard = data.lock().unwrap_or_else(|e| e.into_inner());
                     guard.inner.take()
                 };
+                // The resource is still alive here (the backend sends `delete_id`
+                // afterwards), so destroy listeners can still reference it in events.
+                if let Some(inner) = taken_inner.as_ref() {
+                    inner.resource_destroyed();
+                }
                 drop(taken_inner);
             }
         }

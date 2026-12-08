@@ -24,6 +24,7 @@
 
 #include <wayland-client.h>
 
+#include <atomic>
 #include <cerrno>
 #include <chrono>
 #include <functional>
@@ -264,4 +265,26 @@ TEST_F(OutputGlobalTest, protocol_error_is_sent_to_the_object_of_the_client_that
     ASSERT_TRUE(error);
     EXPECT_THAT(error->object_id, Eq(output_a_id));
     EXPECT_TRUE(client_b.roundtrip());
+}
+
+TEST_F(OutputGlobalTest, destroy_listeners_run_when_the_client_destroys_the_resource)
+{
+    std::shared_ptr<mrs::Output> bound_output;
+    std::atomic<bool> destroyed{false};
+    create_output_global(
+        [&](rust::Box<mrs::OutputMiddleware> instance, uint32_t object_id) -> std::shared_ptr<mrs::Output>
+        {
+            bound_output = make_output(std::move(instance), object_id);
+            bound_output->add_destroy_listener([&] { destroyed = true; });
+            return bound_output;
+        });
+    TestClient client{socket};
+    auto const output = client.bind_output();
+    ASSERT_TRUE(client.roundtrip());
+    ASSERT_FALSE(destroyed);
+
+    wl_output_release(output);
+    ASSERT_TRUE(client.roundtrip());
+
+    EXPECT_TRUE(destroyed) << "Destroy listeners should run even while the C++ object is still referenced";
 }
