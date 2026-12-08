@@ -92,8 +92,7 @@ jobs:
 
     - name: Install dependencies
       run: |
-        sudo --preserve-env apt-add-repository --yes --no-update ppa:mir-team/dev
-        sudo --preserve-env apt-get update
+        sudo --preserve-env apt-add-repository --yes ppa:mir-team/dev
         sudo --preserve-env apt-get install --yes --no-install-recommends \
           cargo \
           ccache \
