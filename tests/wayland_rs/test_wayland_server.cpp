@@ -21,7 +21,9 @@
 
 #include <wayland-client.h>
 
+#include <chrono>
 #include <filesystem>
+#include <future>
 #include <memory>
 #include <optional>
 #include <string>
@@ -31,6 +33,7 @@
 namespace mrs = mir::wayland_rs;
 
 using namespace testing;
+using namespace std::chrono_literals;
 
 namespace
 {
@@ -64,18 +67,32 @@ public:
         return **servers.back();
     }
 
-    /// Run `server` on a new thread, until it is stopped in `TearDown`.
-    void start(mrs::WaylandServer& server)
+    /// Run `server` on a new thread, until it is stopped (by `TearDown` if not
+    /// before). Returns a future that becomes ready when `run` returns.
+    auto start(mrs::WaylandServer& server) -> std::future<void>
     {
+        auto executor_owned = std::make_unique<mrs::WaylandExecutor>(server);
+        executor = executor_owned.get();
+
+        std::promise<void> finished;
+        auto result = finished.get_future();
         running.push_back(&server);
         threads.emplace_back(
-            [&server]
+            [&server, executor = std::move(executor_owned), finished = std::move(finished)]() mutable
             {
-                server.run(
-                    nullptr,
-                    std::make_unique<mrs::test::StubNotificationHandler>(),
-                    std::make_unique<mrs::WaylandExecutor>(server));
+                server.run(nullptr, std::make_unique<mrs::test::StubNotificationHandler>(), std::move(executor));
+                finished.set_value();
             });
+        return result;
+    }
+
+    /// Spawn work on the executor of the most recently started server,
+    /// returning a future that becomes ready once it has run.
+    auto spawn_work() -> std::future<void>
+    {
+        auto ran = std::make_shared<std::promise<void>>();
+        executor->spawn([ran] { ran->set_value(); });
+        return ran->get_future();
     }
 
     auto socket_path(std::string const& name) const -> std::filesystem::path
@@ -88,6 +105,7 @@ public:
     std::vector<std::unique_ptr<rust::Box<mrs::WaylandServer>>> servers;
     std::vector<mrs::WaylandServer*> running;
     std::vector<std::thread> threads;
+    mir::Executor* executor{nullptr};
 };
 
 auto const socket_name = "mir-wayland-rs-test-socket";
@@ -135,4 +153,70 @@ TEST_F(WaylandServerTest, bind_socket_auto_skips_sockets_in_use)
     auto const second = std::string{create_server().bind_socket_auto()};
 
     EXPECT_THAT(second, Ne(first));
+}
+
+TEST_F(WaylandServerTest, stop_before_run_makes_run_return_without_dispatching)
+{
+    auto& server = create_server();
+    server.stop();
+
+    auto const finished = start(server);
+
+    EXPECT_THAT(finished.wait_for(5s), Eq(std::future_status::ready));
+}
+
+TEST_F(WaylandServerTest, pause_defers_work_until_resume)
+{
+    auto& server = create_server();
+    start(server);
+    ASSERT_THAT(spawn_work().wait_for(5s), Eq(std::future_status::ready));
+
+    server.pause();
+    auto const work = spawn_work();
+
+    EXPECT_THAT(work.wait_for(100ms), Eq(std::future_status::timeout));
+
+    server.resume();
+
+    EXPECT_THAT(work.wait_for(5s), Eq(std::future_status::ready));
+}
+
+TEST_F(WaylandServerTest, stop_while_paused_makes_run_return)
+{
+    auto& server = create_server();
+    auto const finished = start(server);
+    ASSERT_THAT(spawn_work().wait_for(5s), Eq(std::future_status::ready));
+    server.pause();
+
+    server.stop();
+
+    EXPECT_THAT(finished.wait_for(5s), Eq(std::future_status::ready));
+}
+
+TEST_F(WaylandServerTest, pause_returns_once_run_has_returned)
+{
+    auto& server = create_server();
+    auto const finished = start(server);
+    server.stop();
+    ASSERT_THAT(finished.wait_for(5s), Eq(std::future_status::ready));
+
+    auto const paused = std::async(std::launch::async, [&] { server.pause(); });
+
+    EXPECT_THAT(paused.wait_for(5s), Eq(std::future_status::ready));
+}
+
+TEST_F(WaylandServerTest, client_connection_survives_pause_and_resume)
+{
+    auto& server = create_server();
+    server.bind_socket(socket_name);
+    start(server);
+    auto const display = wl_display_connect(socket_name);
+    ASSERT_THAT(display, NotNull());
+    ASSERT_THAT(wl_display_roundtrip(display), Ge(0));
+
+    server.pause();
+    server.resume();
+
+    EXPECT_THAT(wl_display_roundtrip(display), Ge(0));
+    wl_display_disconnect(display);
 }
