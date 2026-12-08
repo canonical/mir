@@ -27,6 +27,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <utility>
 #include <vector>
 
 namespace mir
@@ -36,15 +37,18 @@ namespace test
 namespace doubles
 {
 
-struct StubDMABufBuffer : graphics::DMABufBuffer
+class StubDMABufBuffer : public graphics::DMABufBuffer
 {
+public:
     explicit StubDMABufBuffer(
         geometry::Size size,
         graphics::DRMFormat format,
         std::optional<uint64_t> modifier,
-        graphics::gl::Texture::Layout layout) :
+        graphics::gl::Texture::Layout layout,
+        std::vector<PlaneDescriptor> planes = {}) :
         format_{format},
         modifier_{modifier},
+        planes_{std::move(planes)},
         layout_{layout},
         size_{size}
     {
@@ -56,6 +60,7 @@ struct StubDMABufBuffer : graphics::DMABufBuffer
     auto layout() const -> graphics::gl::Texture::Layout override { return layout_; }
     auto size() const -> geometry::Size override { return size_; }
 
+private:
     graphics::DRMFormat format_;
     std::optional<uint64_t> modifier_;
     std::vector<PlaneDescriptor> planes_;
