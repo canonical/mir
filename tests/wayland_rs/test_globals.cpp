@@ -15,6 +15,7 @@
  */
 
 #include "wayland_rs_server_test.h"
+#include "global_factory.h"
 
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
@@ -27,6 +28,14 @@
 namespace mrs = mir::wayland_rs;
 
 using namespace testing;
+
+/// Whether the generated GlobalFactory can create `interface`, i.e. whether it
+/// is treated as a global.
+#define GLOBAL_FACTORY_CREATES(interface)                                     \
+    []<typename Factory = mrs::GlobalFactory>()                               \
+    {                                                                         \
+        return requires { &Factory::create_##interface; };                    \
+    }()
 
 namespace
 {
@@ -66,4 +75,22 @@ public:
 TEST_F(GlobalsTest, without_a_global_factory_only_natively_implemented_globals_are_advertised)
 {
     EXPECT_THAT(advertised_interfaces(), ElementsAre("wl_fixes"));
+}
+
+TEST(GlobalFactory, creates_interfaces_that_are_not_created_by_a_request_or_event)
+{
+    EXPECT_TRUE(GLOBAL_FACTORY_CREATES(wp_viewporter));
+    EXPECT_TRUE(GLOBAL_FACTORY_CREATES(zwp_relative_pointer_manager_v1));
+}
+
+// These interfaces are only ever created by the server, in events, so must not
+// be globals that a client can bind.
+TEST(GlobalFactory, does_not_create_interfaces_created_by_events)
+{
+    EXPECT_FALSE(GLOBAL_FACTORY_CREATES(wl_data_offer));
+    EXPECT_FALSE(GLOBAL_FACTORY_CREATES(zwp_primary_selection_offer_v1));
+    EXPECT_FALSE(GLOBAL_FACTORY_CREATES(ext_data_control_offer_v1));
+    EXPECT_FALSE(GLOBAL_FACTORY_CREATES(ext_foreign_toplevel_handle_v1));
+    EXPECT_FALSE(GLOBAL_FACTORY_CREATES(zwlr_foreign_toplevel_handle_v1));
+    EXPECT_FALSE(GLOBAL_FACTORY_CREATES(zwp_input_method_context_v1));
 }
