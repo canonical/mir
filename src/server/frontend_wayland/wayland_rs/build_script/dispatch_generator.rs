@@ -458,6 +458,11 @@ fn generate_global_dispatch_impl(
                 #can_view_bindings
                 let client_id = Box::new(WaylandClientId::new(client.id()));
                 let mut guard = #lock_target.lock().unwrap();
+                // Without a GlobalFactory (as when run by the example and the
+                // tests) there is nothing to bind the global to, so hide it.
+                if guard.is_null() {
+                    return false;
+                }
                 (&mut *guard).pin_mut().can_view(#can_view_args)
             }
         }
