@@ -92,10 +92,6 @@ jobs:
 
     - name: Install dependencies
       run: |
-        proxy_ca=$(sudo mktemp /usr/local/share/ca-certificates/mir-sbuild-proxy-XXXXXXXX.crt)
-        trap 'sudo rm -f "$proxy_ca"; sudo update-ca-certificates --fresh' EXIT
-        sudo install -m 644 "${RUNNER_TEMP}/sbuild-proxy/ca.crt" "$proxy_ca"
-        sudo update-ca-certificates
         sudo --preserve-env apt-add-repository --yes --no-update ppa:mir-team/dev
         sudo --preserve-env apt-get update
         sudo --preserve-env apt-get install --yes --no-install-recommends \
