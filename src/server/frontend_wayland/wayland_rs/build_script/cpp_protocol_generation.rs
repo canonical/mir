@@ -105,7 +105,7 @@ fn create_global_factory(protocols: &[WaylandProtocol]) -> CppBuilder {
                     format!("create_{}", global_interface.name),
                     Some(CppType::Object(class_name)),
                     true,
-                    false,
+                    true,
                     true,
                     true,
                 );
@@ -247,7 +247,7 @@ fn create_output_global_binder() -> CppBuilder {
         "bind",
         Some(CppType::Object("Output".to_string())),
         true,
-        false,
+        true,
         true,
         true,
     );

@@ -442,16 +442,21 @@ fn generate_global_dispatch_impl(
                 let protocol_id = Resource::id(&instance).protocol_id();
 
                 // Step 2: Create the middleware object wrapping the wayland resource.
+                let error_target = instance.clone();
                 let boxed = Box::new(crate::middleware::#ext_interface_struct_name{ wrapped: instance });
 
                 // Step 3: Call into C++ with client, middleware, and object_id
                 // so the C++ object is fully initialized from the start.
                 let wayland_client = Box::new(WaylandClient::new(client.clone(), handle.clone()));
                 let mut guard = #lock_target.lock().unwrap();
-                let global = (&mut *guard).pin_mut().#bind_method(wayland_client, boxed, protocol_id);
+                let result = (&mut *guard).pin_mut().#bind_method(wayland_client, boxed, protocol_id);
+                drop(guard);
 
                 // Step 4: Store the fully-initialized C++ object in the wrapper.
-                wrapper.lock().unwrap().inner = Some(global);
+                match result {
+                    Ok(global) => wrapper.lock().unwrap().inner = Some(global),
+                    Err(err) => handle_dispatch_error(&error_target, err.what()),
+                }
             }
 
             fn can_view(client: Client, global_data: &#global_data_type) -> bool {
