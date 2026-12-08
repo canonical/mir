@@ -454,6 +454,13 @@ fn wayland_interface_to_cpp_class(interface: &WaylandInterface) -> CppClass {
     let mut class = CppClass::new(class_name.clone());
     class.set_superclass("LifetimeTracker");
 
+    // Called from Rust when the Wayland resource is destroyed, so that destroy listeners
+    // fire (and Weak references expire) while the resource can still be referenced in
+    // events.
+    class.add_raw_public_decl(
+        "    void resource_destroyed() const { mark_destroyed(); }".to_string(),
+    );
+
     // Backwards-compatible recovery helper, replacing the legacy `Concrete::from(wl_resource*)`.
     // The generator only knows this abstract base, not the hand-written concrete subclass, so the
     // method is templated on the caller's concrete type `Self`. It downcasts the weak's referent

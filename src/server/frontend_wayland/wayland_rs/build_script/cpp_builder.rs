@@ -373,10 +373,13 @@ impl CppBuilder {
                         })
                     }
                 });
+                let lifetime_methods = (class.superclass.as_deref() == Some("LifetimeTracker"))
+                    .then(|| quote! { pub fn resource_destroyed(self: &#class_name); });
                 tokens.push(quote! {
                     #[namespace = #namespace_str]
                     pub type #class_name;
                     #(#methods)*
+                    #lifetime_methods
                 });
             }
         }
