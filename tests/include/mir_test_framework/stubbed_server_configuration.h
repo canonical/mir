@@ -27,7 +27,7 @@ namespace mir_test_framework
 using namespace mir;
 
 /**
- * stubs out the graphics and input subsystems to avoid tests
+ * stubs out graphics, input and window management to avoid tests
  * failing where the hardware is not accessible
  */
 class StubbedServerConfiguration : public DefaultServerConfiguration
@@ -43,6 +43,7 @@ public:
     std::shared_ptr<renderer::BlitterRendererFactory> the_blitter_renderer_factory() override;
     std::shared_ptr<input::InputManager> the_input_manager() override;
     std::shared_ptr<shell::InputTargeter> the_input_targeter() override;
+    auto the_window_manager_builder() -> shell::WindowManagerBuilder override;
 
     std::shared_ptr<graphics::Cursor> the_cursor() override;
     std::shared_ptr<logging::Logger> the_logger() override;

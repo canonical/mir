@@ -29,7 +29,7 @@
 %global mircore_sover 3
 %global miroil_sover 11
 %global mirplatform_sover 37
-%global mirserver_sover 71
+%global mirserver_sover 72
 %global mirwayland_sover 7
 %global mirplatformgraphics_sover 26
 %global mirplatforminput_sover 11
