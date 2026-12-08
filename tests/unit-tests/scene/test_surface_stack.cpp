@@ -63,6 +63,11 @@ MATCHER_P(SceneElementForStream, stream, "")
     return arg->renderable()->id() == stream.get();
 }
 
+MATCHER_P(HasSceneElementState, expected, "")
+{
+    return arg.state() == expected;
+}
+
 MATCHER_P(LockedEq, value, "")
 {
     return arg.lock() == value;
@@ -109,7 +114,21 @@ struct StubSurface : public ms::BasicSurface
         register_interest(observer);
     }
 
+    auto generate_renderables(mc::CompositorID id) const
+        -> std::pair<mg::RenderableList, ms::Surface::RenderableState> override
+    {
+        auto generated = BasicSurface::generate_renderables(id);
+        generated.second = renderable_state;
+        return generated;
+    }
+
+    void set_renderable_state(ms::Surface::RenderableState state)
+    {
+        renderable_state = state;
+    }
+
     mir::Executor& executor;
+    ms::Surface::RenderableState renderable_state{ms::Surface::RenderableState::Latest};
 };
 
 struct MockSessionLockObserver : public ms::SessionLockObserver
@@ -186,6 +205,51 @@ TEST_F(SurfaceStack, stacking_order)
             SceneElementForStream(stub_buffer_stream1),
             SceneElementForStream(stub_buffer_stream2),
             SceneElementForStream(stub_buffer_stream3)));
+}
+
+TEST_F(SurfaceStack, scene_elements_are_latest_when_all_surfaces_are_latest)
+{
+    using namespace testing;
+
+    stack.add_surface(stub_surface1, mi::InputReceptionMode::normal);
+    stack.add_surface(stub_surface2, mi::InputReceptionMode::normal);
+    stack.add_surface(stub_surface3, mi::InputReceptionMode::normal);
+
+    EXPECT_THAT(
+        stack.scene_elements_for(compositor_id),
+        Each(Pointee(HasSceneElementState(mc::SceneElement::SceneElementState::Latest))));
+}
+
+TEST_F(SurfaceStack, scene_elements_indicate_which_surface_has_newer_buffers)
+{
+    using namespace testing;
+
+    std::static_pointer_cast<StubSurface>(stub_surface2)->set_renderable_state(
+        ms::Surface::RenderableState::NewerBufferAvailable);
+    stack.add_surface(stub_surface1, mi::InputReceptionMode::normal);
+    stack.add_surface(stub_surface2, mi::InputReceptionMode::normal);
+    stack.add_surface(stub_surface3, mi::InputReceptionMode::normal);
+
+    EXPECT_THAT(
+        stack.scene_elements_for(compositor_id),
+        ElementsAre(
+            Pointee(HasSceneElementState(mc::SceneElement::SceneElementState::Latest)),
+            Pointee(HasSceneElementState(mc::SceneElement::SceneElementState::NewerBufferAvailable)),
+            Pointee(HasSceneElementState(mc::SceneElement::SceneElementState::Latest))));
+}
+
+TEST_F(SurfaceStack, scene_elements_for_ignores_hidden_surfaces_with_newer_buffers)
+{
+    using namespace testing;
+
+    std::static_pointer_cast<StubSurface>(invisible_stub_surface)->set_renderable_state(
+        ms::Surface::RenderableState::NewerBufferAvailable);
+    stack.add_surface(stub_surface1, mi::InputReceptionMode::normal);
+    stack.add_surface(invisible_stub_surface, mi::InputReceptionMode::normal);
+
+    EXPECT_THAT(
+        stack.scene_elements_for(compositor_id),
+        ElementsAre(Pointee(HasSceneElementState(mc::SceneElement::SceneElementState::Latest))));
 }
 
 TEST_F(SurfaceStack, stacking_order_with_multiple_buffer_streams)
@@ -1361,6 +1425,16 @@ TEST_F(SingleSurfaceScene, scene_elements_for_hidden)
         scene->scene_elements_for(compositor_id),
         ElementsAre(
             SceneElementForStream(hidden_buffer_stream)));
+}
+
+TEST_F(SingleSurfaceScene, scene_element_reports_newer_buffers)
+{
+    std::static_pointer_cast<StubSurface>(capture_surface)->set_renderable_state(
+        ms::Surface::RenderableState::NewerBufferAvailable);
+    auto const scene = ms::create_surface_scene(capture_surface);
+    EXPECT_THAT(
+        scene->scene_elements_for(compositor_id),
+        ElementsAre(Pointee(HasSceneElementState(mc::SceneElement::SceneElementState::NewerBufferAvailable))));
 }
 
 TEST_F(SingleSurfaceScene, scene_observer_informed_of_existing_surface)

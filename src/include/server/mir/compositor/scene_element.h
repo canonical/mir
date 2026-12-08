@@ -31,9 +31,17 @@ class Decoration;
 class SceneElement
 {
 public:
+    enum class SceneElementState
+    {
+        Latest,                ///< The element contains the latest available buffer.
+        NewerBufferAvailable,  ///< Another buffer was available when the element was generated.
+    };
+
     virtual ~SceneElement() = default;
 
     virtual std::shared_ptr<graphics::Renderable> renderable() const = 0;
+    /// Buffer availability at the time this element was generated.
+    virtual auto state() const -> SceneElementState = 0;
     virtual void rendered() = 0;
     virtual void occluded() = 0;
 
