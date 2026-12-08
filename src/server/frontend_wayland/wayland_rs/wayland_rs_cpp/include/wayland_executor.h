@@ -39,13 +39,30 @@ struct WaylandServer;
 /// `WaylandServer::drain_queue`. Rust later calls back into `execute` on the
 /// event-loop thread, which drains and runs all pending work.
 ///
-/// `spawn` may be called from any thread. Queued work is run in the order it
-/// was spawned. The server must be running for queued work to be executed; a
-/// signal raised before the server is running is dropped, so `spawn` re-signals
-/// until one is delivered.
+/// `spawn` may be called from any thread. Work spawned from the event-loop
+/// thread (as marked by a `DispatchThread` guard) is run immediately, so that
+/// any events it sends are ordered with those of the request being handled.
+/// Other work is queued and run in the order it was spawned. The server must
+/// be running for queued work to be executed; a signal raised before the server
+/// is running is dropped, so `spawn` re-signals until one is delivered.
 class WaylandExecutor : public mir::Executor, public WorkCallback
 {
 public:
+    /// Marks the constructing thread as the event-loop thread of `executor`
+    /// for the guard's lifetime.
+    class DispatchThread
+    {
+    public:
+        explicit DispatchThread(WaylandExecutor const& executor);
+        ~DispatchThread();
+
+        DispatchThread(DispatchThread const&) = delete;
+        DispatchThread& operator=(DispatchThread const&) = delete;
+
+    private:
+        WaylandExecutor const* const previous;
+    };
+
     explicit WaylandExecutor(WaylandServer& server);
 
     /// Schedule work to be run on the Wayland event loop thread.
@@ -56,6 +73,8 @@ public:
     void execute() override;
 
 private:
+    static thread_local WaylandExecutor const* dispatching_executor;
+
     WaylandServer& server;
     std::mutex mutex;
     bool signal_pending{false};
