@@ -21,6 +21,7 @@
 
 #include <wayland-client.h>
 
+#include <atomic>
 #include <chrono>
 #include <filesystem>
 #include <future>
@@ -37,6 +38,27 @@ using namespace std::chrono_literals;
 
 namespace
 {
+struct ClientCounts
+{
+    std::atomic<int> added{0};
+    std::atomic<int> removed{0};
+};
+
+class CountingNotificationHandler : public mrs::WaylandServerNotificationHandler
+{
+public:
+    explicit CountingNotificationHandler(ClientCounts& counts) :
+        counts{counts}
+    {
+    }
+
+    void client_added(rust::Box<mrs::WaylandClient>) override { ++counts.added; }
+    void client_removed(rust::Box<mrs::WaylandClientId>) override { ++counts.removed; }
+
+private:
+    ClientCounts& counts;
+};
+
 /// A test fixture for exercising the `WaylandServer` lifecycle directly, in a
 /// private temporary XDG_RUNTIME_DIR.
 class WaylandServerTest : public Test
@@ -69,7 +91,10 @@ public:
 
     /// Run `server` on a new thread, until it is stopped (by `TearDown` if not
     /// before). Returns a future that becomes ready when `run` returns.
-    auto start(mrs::WaylandServer& server) -> std::future<void>
+    auto start(
+        mrs::WaylandServer& server,
+        std::unique_ptr<mrs::WaylandServerNotificationHandler> notification_handler =
+            std::make_unique<mrs::test::StubNotificationHandler>()) -> std::future<void>
     {
         auto executor_owned = std::make_unique<mrs::WaylandExecutor>(server);
         executor = executor_owned.get();
@@ -78,9 +103,12 @@ public:
         auto result = finished.get_future();
         running.push_back(&server);
         threads.emplace_back(
-            [&server, executor = std::move(executor_owned), finished = std::move(finished)]() mutable
+            [&server,
+             notification_handler = std::move(notification_handler),
+             executor = std::move(executor_owned),
+             finished = std::move(finished)]() mutable
             {
-                server.run(nullptr, std::make_unique<mrs::test::StubNotificationHandler>(), std::move(executor));
+                server.run(nullptr, std::move(notification_handler), std::move(executor));
                 finished.set_value();
             });
         return result;
@@ -253,4 +281,22 @@ TEST_F(WaylandServerTest, running_and_stopping_a_server_does_not_leak_file_descr
         run_and_stop_server();
 
     EXPECT_THAT(open_fds(), Eq(fds_before));
+}
+
+TEST_F(WaylandServerTest, stopping_the_server_disconnects_remaining_clients)
+{
+    ClientCounts counts;
+    auto& server = create_server();
+    server.bind_socket(socket_name);
+    auto const finished = start(server, std::make_unique<CountingNotificationHandler>(counts));
+    auto const display = wl_display_connect(socket_name);
+    ASSERT_THAT(display, NotNull());
+    ASSERT_THAT(wl_display_roundtrip(display), Ge(0));
+
+    server.stop();
+    ASSERT_THAT(finished.wait_for(5s), Eq(std::future_status::ready));
+
+    EXPECT_THAT(counts.removed.load(), Eq(1));
+    EXPECT_THAT(wl_display_roundtrip(display), Eq(-1));
+    wl_display_disconnect(display);
 }
