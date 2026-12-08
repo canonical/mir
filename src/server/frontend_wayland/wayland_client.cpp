@@ -15,6 +15,7 @@
  */
 
 #include "wayland_client.h"
+#include "wayland_rs/src/ffi.rs.h"
 
 #include <mir/scene/session.h>
 #include <mir/shell/shell.h>
@@ -26,7 +27,7 @@ namespace msh = mir::shell;
 namespace { int const max_serial_event_pairs = 100; }
 
 mf::WaylandClient::WaylandClient(
-    wayland_rs::RawWlClient raw_client,
+    wayland::RawWlClient raw_client,
     std::shared_ptr<ms::Session> session,
     std::shared_ptr<msh::Shell> shell,
     WaylandSerialSource serial_source) :
@@ -38,9 +39,15 @@ mf::WaylandClient::WaylandClient(
 
 mf::WaylandClient::~WaylandClient() { mark_being_destroyed(); }
 
-auto mf::WaylandClient::raw_client() const -> wayland_rs::RawWlClient const& { return raw; }
+auto mf::WaylandClient::raw_client() const -> wayland::RawWlClient const& { return raw; }
 
-auto mf::WaylandClient::is_being_destroyed() const -> bool { return being_destroyed; }
+auto mf::WaylandClient::is_being_destroyed() const -> bool
+{
+    // The client's objects are destroyed as soon as it disconnects, before
+    // client_removed() is notified, so check the connection state too.
+    auto const* const raw_client = raw.operator->();
+    return being_destroyed || (raw_client && raw_client->is_disconnected());
+}
 
 auto mf::WaylandClient::client_session() const -> std::shared_ptr<ms::Session> { return session; }
 
