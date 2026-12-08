@@ -40,8 +40,6 @@ type PendingFdListener = (RawFd, Box<dyn FdReadyListener>);
 /// The wayland server.
 pub struct WaylandServer {
     stop_signal: Mutex<Option<Ping>>,
-    /// The listening socket bound by [WaylandServer::bind_socket] or
-    /// [WaylandServer::bind_socket_auto], taken by [WaylandServer::run].
     listener: Mutex<Option<ListeningSocket>>,
     work_signal: Mutex<Option<Ping>>,
     fd_listener_signal: Mutex<Option<Ping>>,
@@ -111,10 +109,6 @@ impl WaylandServer {
 
     /// Bind the listening socket `socket` (e.g. "wayland-0") in
     /// `$XDG_RUNTIME_DIR`.
-    ///
-    /// This binds immediately, on the calling thread, so that failure is
-    /// reported to the caller and clients may connect as soon as this returns
-    /// (their connections are accepted once [WaylandServer::run] dispatches).
     pub fn bind_socket(&self, socket: &str) -> Result<(), Box<dyn error::Error>> {
         let listener = ListeningSocket::bind(socket)
             .map_err(|e| format!("Failed to bind Wayland socket \"{}\": {}", socket, e))?;
@@ -125,8 +119,8 @@ impl WaylandServer {
     /// Bind the first free listening socket `wayland-0` … `wayland-32` in
     /// `$XDG_RUNTIME_DIR`, returning its name.
     ///
-    /// Like `wl_display_add_socket_auto`, a name is considered free if its lock
-    /// file can be taken, so stale sockets left by dead servers are reused.
+    /// A name is considered free if its lock file can be taken, so stale
+    /// sockets left by dead servers are reused.
     pub fn bind_socket_auto(&self) -> Result<String, Box<dyn error::Error>> {
         let listener = ListeningSocket::bind_auto("wayland", 0..33)
             .map_err(|e| format!("Failed to bind a Wayland socket: {}", e))?;
