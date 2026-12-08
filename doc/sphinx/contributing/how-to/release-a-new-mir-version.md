@@ -18,6 +18,11 @@ perform this in a dedicated private repository before merging into `main` and ma
 
 ### Start a release candidate
 
+Before you run Start Release, make sure that the series page and index entry exist.
+The previous release's Start Release run on `main` should have created both.
+If either is missing, stop and fix it on `main` through a pull request before running Start Release.
+Start Release creates the next minor series page, so do not create that page by hand.
+
 Run the [Start Release](https://github.com/canonical/mir/actions/workflows/start-release.yml) workflow from GitHub Actions:
 
 - `version` (required): the target release version (for example, `2.26.1`)
@@ -31,6 +36,10 @@ After it completes, verify:
 1. A `release/X.Y` branch exists and contains the RC changes.
 1. A `vX.Y.Z-rc` tag exists.
 1. The release PR was created when run from `main`, with a comment containing the GitHub-generated release notes.
+
+For a new minor series, activate Read the Docs version `X.Y` for `release/X.Y`.
+Make sure that the versioned link in the release notes index opens the page.
+For a patch release, reuse the existing page and version.
 
 The release PR should have minimal changes on top of `main`,
 but if bugs or features are deemed to fit the release, they can be cherry-picked into the release branch.
@@ -63,8 +72,37 @@ After it completes, verify:
 
 ### Merge the release branch into `main`
 
-Finally, manually merge and push the release branch into `main`,
-resolving conflicts to ensure the correct ordering and dates in `debian/changelog` and `rpm/mir.spec`.
+After Finalize Release, leave `release/X.Y` at `vX.Y.Z`.
+Do not use GitHub's **Update branch** button or web conflict editor on the release pull request.
+Both add commits to `release/X.Y`, moving it off the tag and breaking automatic promotion.
+
+Add the pull request for `release/X.Y` to the GitHub merge queue.
+
+If the pull request has conflicts, enable the merge driver. Merge the tag on a new branch from `main`:
+
+```sh
+git config --local include.path ../.gitconfig &&
+git fetch --tags origin &&
+git switch -c merge-vX.Y.Z origin/main &&
+git merge --no-ff vX.Y.Z
+```
+
+1. Resolve any remaining conflicts.
+1. Finish the merge.
+1. Push the recovery branch.
+1. Open a pull request.
+1. Add the pull request to the merge queue.
+
+Automatic PPA promotion requires the push to `main` to change `debian/changelog`,
+which triggers PPA Upload merges.
+The resulting `main` tip must also have `vX.Y.Z` as a direct parent other than its first parent.
+A recovery branch puts the tag further back in the history, so it does not meet this requirement.
+
+If automatic promotion does not happen, copy the release packages and their binaries
+from `ppa:mir-team/rc` to `ppa:mir-team/release` for each target Ubuntu series.
+
+After the merge, make sure that the final notes appear on Read the Docs.
+Make sure that each target Ubuntu series has the release packages in `ppa:mir-team/release`.
 
 ### Back out a release
 
