@@ -40,26 +40,13 @@ type PendingFdListener = (RawFd, Box<dyn FdReadyListener>);
 /// Where the event loop in [WaylandServer::run] is in its lifecycle.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum LoopState {
-    /// `run` has not been entered yet.
     NotStarted,
-    /// `run` is setting up or dispatching events.
     Running,
-    /// `run` is parked by [WaylandServer::pause] and dispatches nothing until
-    /// [WaylandServer::resume] or [WaylandServer::stop] is called.
     Paused,
-    /// `run` has returned (or failed); it will not dispatch again.
     Finished,
 }
 
-/// Requests made of the event loop from other threads, and the loop's
-/// acknowledgement of them.
-///
-/// The requests are recorded here (rather than only signalled through the
-/// event loop) so that a request made before `run` has created its wake-up
-/// signal is not lost: `run` checks for requests before each dispatch.
 struct LoopControl {
-    /// Wakes the event loop to observe a new request. `None` until `run` has
-    /// created it, and again after `run` returns.
     wake: Option<Ping>,
     stop_requested: bool,
     pause_requested: bool,
@@ -416,8 +403,6 @@ impl WaylandServer {
         self.control_changed.notify_all();
     }
 
-    /// Called by the event loop before each dispatch: parks the loop while a
-    /// pause is requested, and returns whether the loop should keep running.
     fn wait_while_paused(&self) -> bool {
         let mut control = self
             .control
@@ -440,11 +425,10 @@ impl WaylandServer {
         !control.stop_requested
     }
 
-    /// Stops the wayland server: [WaylandServer::run] returns as soon as it
-    /// has finished any dispatch in progress.
+    /// Stops the wayland server.
     ///
     /// This may be called from any thread, including before `run` has been
-    /// entered (in which case `run` returns without dispatching).
+    /// entered.
     pub fn stop(&self) {
         let mut control = self
             .control
@@ -457,8 +441,7 @@ impl WaylandServer {
         self.control_changed.notify_all();
     }
 
-    /// Suspend event dispatch, blocking until the event loop has finished any
-    /// dispatch in progress (or [WaylandServer::run] has returned).
+    /// Suspend event dispatch.
     ///
     /// Must only be called once `run` has been (or is about to be) called on
     /// another thread. Requests that arrive while paused (work, clients, fd
