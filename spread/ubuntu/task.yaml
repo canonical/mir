@@ -38,6 +38,11 @@ execute: |
     # install dependencies
     apt-get build-dep --yes ./
 
+    # Temporary compositor performance baseline on two unsanitized CI variants.
+    if [[ "${SPREAD_VARIANT}" == "clang" || "${SPREAD_VARIANT}" == "mold" ]]; then
+      apt-get install --yes --no-install-recommends xvfb xauth
+    fi
+
     # use clang
     if [ "${CLANG}" -eq 1 ]; then
       apt-get install --yes --no-install-recommends clang libclang-rt-dev
@@ -66,5 +71,10 @@ execute: |
 
     # build and run tests
     UBSAN_OPTIONS=halt_on_error=1 ASAN_OPTIONS=detect_leaks=0,verify_asan_link_order=0,detect_odr_violation=0 debian/rules build
+
+    if [[ "${SPREAD_VARIANT}" == "clang" || "${SPREAD_VARIANT}" == "mold" ]]; then
+      XDG_RUNTIME_DIR=/tmp bash tools/measure-compositor-baseline.bash \
+        "build-$(dpkg-architecture -qDEB_HOST_ARCH)/bin/mir_performance_tests"
+    fi
 
     ccache --show-stats --zero-stats > ${CCACHE_DIR}/ccache.stats
