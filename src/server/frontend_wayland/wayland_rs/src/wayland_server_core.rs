@@ -347,15 +347,12 @@ impl WaylandServer {
             .lock()
             .expect("No recovery from lock poisoning") = Some(fd_listener_pinger);
 
-        let fd_listener_loop_handle = loop_handle.clone();
-        let fd_listener_queue = &self.pending_fd_listeners;
+        // The ping only wakes the loop; the queue is drained after each dispatch
+        // below. The callback must not capture `loop_handle`: the loop owns its
+        // callbacks, so that would form a reference cycle that leaks the loop
+        // and everything it owns.
         loop_handle
-            .insert_source(fd_listener_ping_source, move |_, _, _: &mut ServerState| {
-                WaylandServer::drain_pending_fd_listeners(
-                    &fd_listener_loop_handle,
-                    fd_listener_queue,
-                );
-            })
+            .insert_source(fd_listener_ping_source, |_, _, _: &mut ServerState| {})
             .map_err(|_| "Failed to insert fd listener signal into event loop")?;
 
         WaylandServer::register_globals(&state, Arc::new(Mutex::new(factory)));
@@ -388,7 +385,10 @@ impl WaylandServer {
                 .dispatch(None, &mut state)
                 .map_err(|_| "Failed to dispatch event loop")?;
 
-            // 2. Process any pending disconnects
+            // 2. Register any fd listeners queued since the last dispatch
+            Self::drain_pending_fd_listeners(&loop_handle, &self.pending_fd_listeners);
+
+            // 3. Process any pending disconnects
             while let Ok((client_id, _reason)) = state.disconnect_rx.try_recv() {
                 state
                     .notification_handler
@@ -396,7 +396,7 @@ impl WaylandServer {
                     .client_removed(Box::new(WaylandClientId::new(client_id)));
             }
 
-            // 3. Flush clients
+            // 4. Flush clients
             // Because `event_loop.dispatch` only borrowed `server`, we get it back here.
             state
                 .handle
