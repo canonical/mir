@@ -35,8 +35,10 @@
 #include <mir/options/configuration.h>
 #include <mir/options/option.h>
 #include <mir/shell/abstract_shell.h>
-#include <mir/shell/system_compositor_window_manager.h>
 #include <mir/shell/token_authority.h>
+
+#include <boost/throw_exception.hpp>
+#include <stdexcept>
 
 namespace ms = mir::scene;
 namespace msh = mir::shell;
@@ -65,11 +67,7 @@ auto mir::DefaultServerConfiguration::the_shell() -> std::shared_ptr<msh::Shell>
 
 auto mir::DefaultServerConfiguration::the_window_manager_builder() -> shell::WindowManagerBuilder
 {
-    return [this](msh::FocusController* focus_controller)
-        { return std::make_shared<msh::DefaultWindowManager>(
-            focus_controller,
-            the_shell_display_layout(),
-            the_session_coordinator()); };
+    BOOST_THROW_EXCEPTION(std::logic_error("A window manager must be explicitly configured"));
 }
 
 auto mir::DefaultServerConfiguration::the_decoration_manager() -> std::shared_ptr<msd::Manager>

@@ -31,6 +31,7 @@
 #include "src/server/input/null_input_targeter.h"
 #include <mir/test/doubles/null_logger.h>
 #include <mir/test/doubles/stub_cursor.h>
+#include <mir/test/doubles/mock_window_manager.h>
 
 namespace geom = mir::geometry;
 namespace mc = mir::compositor;
@@ -93,6 +94,14 @@ mtf::StubbedServerConfiguration::StubbedServerConfiguration(
 }
 
 mtf::StubbedServerConfiguration::~StubbedServerConfiguration() = default;
+
+auto mtf::StubbedServerConfiguration::the_window_manager_builder() -> msh::WindowManagerBuilder
+{
+    return [](msh::FocusController*)
+        {
+            return std::make_shared<testing::NiceMock<mtd::MockWindowManager>>();
+        };
+}
 
 auto mtf::StubbedServerConfiguration::the_display_platforms()
     -> std::vector<std::shared_ptr<graphics::DisplayPlatform>> const&

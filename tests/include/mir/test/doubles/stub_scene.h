@@ -30,7 +30,8 @@ namespace doubles
 class StubScene : public compositor::Scene
 {
 public:
-    compositor::SceneElementSequence scene_elements_for(compositor::CompositorID) override
+    auto scene_elements_for(compositor::CompositorID)
+        -> compositor::SceneElementSequence override
     {
         return {};
     }
