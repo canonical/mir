@@ -63,6 +63,11 @@ MATCHER_P(SceneElementForStream, stream, "")
     return arg->renderable()->id() == stream.get();
 }
 
+MATCHER_P(HasSceneElementState, expected, "")
+{
+    return arg.state() == expected;
+}
+
 MATCHER_P(LockedEq, value, "")
 {
     return arg.lock() == value;
@@ -212,7 +217,7 @@ TEST_F(SurfaceStack, scene_elements_are_latest_when_all_surfaces_are_latest)
 
     EXPECT_THAT(
         stack.scene_elements_for(compositor_id),
-        Each(Pointee(Property(&mc::SceneElement::state, Eq(mc::SceneElement::SceneElementState::Latest)))));
+        Each(Pointee(HasSceneElementState(mc::SceneElement::SceneElementState::Latest))));
 }
 
 TEST_F(SurfaceStack, scene_elements_indicate_which_surface_has_newer_buffers)
@@ -228,9 +233,9 @@ TEST_F(SurfaceStack, scene_elements_indicate_which_surface_has_newer_buffers)
     EXPECT_THAT(
         stack.scene_elements_for(compositor_id),
         ElementsAre(
-            Pointee(Property(&mc::SceneElement::state, Eq(mc::SceneElement::SceneElementState::Latest))),
-            Pointee(Property(&mc::SceneElement::state, Eq(mc::SceneElement::SceneElementState::NewerBufferAvailable))),
-            Pointee(Property(&mc::SceneElement::state, Eq(mc::SceneElement::SceneElementState::Latest)))));
+            Pointee(HasSceneElementState(mc::SceneElement::SceneElementState::Latest)),
+            Pointee(HasSceneElementState(mc::SceneElement::SceneElementState::NewerBufferAvailable)),
+            Pointee(HasSceneElementState(mc::SceneElement::SceneElementState::Latest))));
 }
 
 TEST_F(SurfaceStack, scene_elements_for_ignores_hidden_surfaces_with_newer_buffers)
@@ -244,7 +249,7 @@ TEST_F(SurfaceStack, scene_elements_for_ignores_hidden_surfaces_with_newer_buffe
 
     EXPECT_THAT(
         stack.scene_elements_for(compositor_id),
-        ElementsAre(Pointee(Property(&mc::SceneElement::state, Eq(mc::SceneElement::SceneElementState::Latest)))));
+        ElementsAre(Pointee(HasSceneElementState(mc::SceneElement::SceneElementState::Latest))));
 }
 
 TEST_F(SurfaceStack, stacking_order_with_multiple_buffer_streams)
@@ -1429,8 +1434,7 @@ TEST_F(SingleSurfaceScene, scene_element_reports_newer_buffers)
     auto const scene = ms::create_surface_scene(capture_surface);
     EXPECT_THAT(
         scene->scene_elements_for(compositor_id),
-        ElementsAre(Pointee(Property(
-            &mc::SceneElement::state, Eq(mc::SceneElement::SceneElementState::NewerBufferAvailable)))));
+        ElementsAre(Pointee(HasSceneElementState(mc::SceneElement::SceneElementState::NewerBufferAvailable))));
 }
 
 TEST_F(SingleSurfaceScene, scene_observer_informed_of_existing_surface)
