@@ -177,8 +177,8 @@ jobs:
       run: snap run spread-mir-ci.spread -reuse -v "${MATRIX_SPREAD_TASK}"
       env:
         MATRIX_SPREAD_TASK: ${{ matrix.spread-task }}
-        SBUILD_PROXY_URL: ${{ steps.package-proxy.outputs.proxy-url }}
-        SBUILD_PROXY_CA: ${{ steps.package-proxy.outputs.proxy-ca }}
+        MIR_SBUILD_PROXY_URL: ${{ steps.package-proxy.outputs.proxy-url }}
+        MIR_SBUILD_PROXY_CA: ${{ steps.package-proxy.outputs.proxy-ca }}
 
     - name: CCache stats
       run: cat "${CCACHE_DIR}/ccache.stats"
