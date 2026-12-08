@@ -197,10 +197,23 @@ jobs:
       run: tools/make_release_tarball --skip-checks
 
     - name: Run Spread task
+      id: spread
       timeout-minutes: 100
-      run: snap run spread-mir-ci.spread -reuse -v "${MATRIX_SPREAD_TASK}"
+      run: snap run spread-mir-ci.spread -reuse -v -artifacts="${RUNNER_TEMP}/spread-artifacts" "${MATRIX_SPREAD_TASK}"
       env:
         MATRIX_SPREAD_TASK: ${{ matrix.spread-task }}
+
+    - name: Upload compositor baseline
+      if: >-
+        always() &&
+        (matrix.spread-task == 'lxd:...:spread/ubuntu:clang' ||
+         matrix.spread-task == 'lxd:...:spread/ubuntu:mold') &&
+        steps.spread.outcome != 'skipped'
+      uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+      with:
+        name: compositor-baseline-${{ matrix.spread-task == 'lxd:...:spread/ubuntu:clang' && 'clang' || 'mold' }}
+        path: ${{ runner.temp }}/spread-artifacts/**/compositor-baseline.log
+        if-no-files-found: ${{ steps.spread.outcome == 'success' && 'error' || 'warn' }}
 
     - name: CCache stats
       run: cat "${CCACHE_DIR}/ccache.stats"

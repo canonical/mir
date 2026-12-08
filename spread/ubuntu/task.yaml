@@ -10,6 +10,9 @@ variants:
 
 summary: Build Ubuntu packages
 
+artifacts:
+    - compositor-baseline.log
+
 execute: |
     cd $SPREAD_PATH
 
@@ -74,7 +77,8 @@ execute: |
 
     if [[ "${SPREAD_VARIANT}" == "clang" || "${SPREAD_VARIANT}" == "mold" ]]; then
       XDG_RUNTIME_DIR=/tmp bash tools/measure-compositor-baseline.bash \
-        "build-$(dpkg-architecture -qDEB_HOST_ARCH)/bin/mir_performance_tests"
+        "build-$(dpkg-architecture -qDEB_HOST_ARCH)/bin/mir_performance_tests" \
+        > "${SPREAD_PATH}/spread/ubuntu/compositor-baseline.log" 2>&1
     fi
 
     ccache --show-stats --zero-stats > ${CCACHE_DIR}/ccache.stats
