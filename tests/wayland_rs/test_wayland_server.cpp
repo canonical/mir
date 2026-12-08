@@ -21,6 +21,7 @@
 
 #include <wayland-client.h>
 
+#include <atomic>
 #include <chrono>
 #include <filesystem>
 #include <future>
@@ -71,9 +72,10 @@ public:
     /// before). Returns a future that becomes ready when `run` returns.
     auto start(mrs::WaylandServer& server) -> std::future<void>
     {
-        auto executor_owned = std::make_unique<mrs::WaylandExecutor>(server);
-        executor = executor_owned.get();
-
+        if (!prepared_executor)
+            prepare_executor(server);
+        
+        auto executor_owned = std::move(prepared_executor);
         std::promise<void> finished;
         auto result = finished.get_future();
         running.push_back(&server);
@@ -84,6 +86,15 @@ public:
                 finished.set_value();
             });
         return result;
+    }
+
+    /// Create the executor that the next `start(server)` runs with, so that
+    /// work can be queued before `run` is entered.
+    auto prepare_executor(mrs::WaylandServer& server) -> mir::Executor&
+    {
+        prepared_executor = std::make_unique<mrs::WaylandExecutor>(server);
+        executor = prepared_executor.get();
+        return *executor;
     }
 
     /// Spawn work on the executor of the most recently started server,
@@ -105,6 +116,7 @@ public:
     std::vector<std::unique_ptr<rust::Box<mrs::WaylandServer>>> servers;
     std::vector<mrs::WaylandServer*> running;
     std::vector<std::thread> threads;
+    std::unique_ptr<mrs::WaylandExecutor> prepared_executor;
     mir::Executor* executor{nullptr};
 };
 
@@ -171,11 +183,14 @@ TEST_F(WaylandServerTest, stop_before_run_makes_run_return_without_dispatching)
 {
     auto& server = create_server();
     server.bind_socket_auto();
+    auto const work_ran = std::make_shared<std::atomic<bool>>(false);
+    prepare_executor(server).spawn([work_ran] { *work_ran = true; });
     server.stop();
 
     auto const finished = start(server);
 
-    EXPECT_THAT(finished.wait_for(5s), Eq(std::future_status::ready));
+    ASSERT_THAT(finished.wait_for(5s), Eq(std::future_status::ready));
+    EXPECT_FALSE(*work_ran);
 }
 
 TEST_F(WaylandServerTest, pause_defers_work_until_resume)
@@ -193,6 +208,32 @@ TEST_F(WaylandServerTest, pause_defers_work_until_resume)
     server.resume();
 
     EXPECT_THAT(work.wait_for(5s), Eq(std::future_status::ready));
+}
+
+TEST_F(WaylandServerTest, resume_releases_a_pause_waiting_on_a_busy_loop)
+{
+    auto& server = create_server();
+    server.bind_socket_auto();
+    start(server);
+    auto const entered = std::make_shared<std::promise<void>>();
+    auto const release = std::make_shared<std::promise<void>>();
+    executor->spawn(
+        [entered, released = release->get_future().share()]
+        {
+            entered->set_value();
+            released.wait();
+        });
+    EXPECT_THAT(entered->get_future().wait_for(5s), Eq(std::future_status::ready));
+
+    auto const paused = std::async(std::launch::async, [&] { server.pause(); });
+    // Let pause() start waiting before resume(). The test passes either way,
+    // but this ordering is the one that used to strand pause().
+    std::this_thread::sleep_for(100ms);
+    server.resume();
+    release->set_value();
+
+    EXPECT_THAT(paused.wait_for(5s), Eq(std::future_status::ready));
+    server.stop(); // Releases a stranded pause() so that a failure can't hang the test
 }
 
 TEST_F(WaylandServerTest, stop_while_paused_makes_run_return)

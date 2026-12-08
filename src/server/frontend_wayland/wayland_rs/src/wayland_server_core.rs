@@ -455,7 +455,9 @@ impl WaylandServer {
         if let Some(wake) = control.wake.as_ref() {
             wake.ping();
         }
-        while !matches!(control.state, LoopState::Paused | LoopState::Finished) {
+        while control.pause_requested
+            && !matches!(control.state, LoopState::Paused | LoopState::Finished)
+        {
             control = self
                 .control_changed
                 .wait(control)
