@@ -166,10 +166,11 @@ mc::DefaultDisplayBufferCompositor::DefaultDisplayBufferCompositor(
 {
 }
 
-bool mc::DefaultDisplayBufferCompositor::composite(mc::SceneElementSequence&& scene_elements, CompositionMode mode)
+auto mc::DefaultDisplayBufferCompositor::composite(mc::SceneElementSequence&& scene_elements, CompositionMode mode)
+    -> std::pair<bool, ContentStatus>
 {
     if (scene_elements.size() == 0 && !completed_first_render)
-        return false;
+        return {false, ContentStatus::LatestContentComposited};
 
     completed_first_render = true;
     report->began_frame(this);
@@ -182,8 +183,11 @@ bool mc::DefaultDisplayBufferCompositor::composite(mc::SceneElementSequence&& sc
 
     mg::RenderableList renderable_list;
     renderable_list.reserve(visible_elements.size());
+    auto content_status = ContentStatus::LatestContentComposited;
     for (auto const& element : visible_elements)
     {
+        if (element->state() == SceneElement::SceneElementState::NewerBufferAvailable)
+            content_status = ContentStatus::HasPendingContent;
         element->rendered();
         renderable_list.push_back(element->renderable());
     }
@@ -242,5 +246,5 @@ bool mc::DefaultDisplayBufferCompositor::composite(mc::SceneElementSequence&& sc
     }
 
     report->finished_frame(this);
-    return true;
+    return {true, content_status};
 }

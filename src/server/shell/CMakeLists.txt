@@ -8,7 +8,6 @@ set(
   graphics_display_layout.h
   default_configuration.cpp
   shell_wrapper.cpp
-  system_compositor_window_manager.cpp
   default_persistent_surface_store.cpp
   persistent_surface_store.cpp
   ${CMAKE_SOURCE_DIR}/src/include/server/mir/shell/display_configuration_controller.h

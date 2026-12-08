@@ -138,9 +138,7 @@ try
 
         enable_env_hacks(*server);
 
-        // TODO: This is a band-aid solution, and perhaps not the best one. The mir core libraries provide a default
-        // window manager, but mirAL would like to provide a different default window manager.
-        server->override_the_window_manager_builder([&server](mir::shell::FocusController* focus_controller) -> std::shared_ptr<mir::shell::WindowManager>
+        server->set_window_manager_builder([&server](mir::shell::FocusController* focus_controller) -> std::shared_ptr<mir::shell::WindowManager>
         {
             return std::make_shared<SystemCompositorWindowManager>(
                 focus_controller,

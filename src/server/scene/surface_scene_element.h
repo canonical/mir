@@ -41,12 +41,19 @@ public:
         std::string name,
         std::shared_ptr<graphics::Renderable> const& renderable,
         std::shared_ptr<RenderingTracker> const& tracker,
-        compositor::CompositorID id)
+        compositor::CompositorID id,
+        SceneElementState state)
         : renderable_{renderable},
           tracker{tracker},
           cid{id},
-          surface_name(name)
+          surface_name(name),
+          state_{state}
     {
+    }
+
+    auto state() const -> SceneElementState override
+    {
+        return state_;
     }
 
     std::shared_ptr<graphics::Renderable> renderable() const override
@@ -69,6 +76,7 @@ private:
     std::shared_ptr<RenderingTracker> const tracker;
     compositor::CompositorID cid;
     std::string const surface_name;
+    SceneElementState const state_;
 };
 
 }

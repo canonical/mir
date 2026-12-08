@@ -65,6 +65,11 @@ struct StubSceneElement : mc::SceneElement
         return renderable_;
     }
 
+    auto state() const -> SceneElementState override
+    {
+        return SceneElementState::Latest;
+    }
+
     void rendered() override
     {
     }
@@ -221,7 +226,7 @@ struct MixedPresentationDefaultDisplayBufferCompositor :
         std::shared_ptr<mg::Renderable> const& direct)
     {
         expect_mixed_presentation(scene, composited, direct);
-        EXPECT_TRUE(compositor->composite(make_scene_elements(scene), mc::CompositionMode::normal));
+        EXPECT_TRUE(compositor->composite(make_scene_elements(scene), mc::CompositionMode::normal).first);
         Mock::VerifyAndClearExpectations(&display_sink);
         Mock::VerifyAndClearExpectations(&mock_renderer);
         Mock::VerifyAndClearExpectations(framebuffer_provider);
@@ -238,7 +243,7 @@ TEST_F(DefaultDisplayBufferCompositor, composite_returns_false_when_scene_elemen
         mt::fake_shared(mock_renderer),
         std::make_shared<mtd::StubOutputFilter>(),
         mr::null_compositor_report());
-    EXPECT_FALSE(compositor.composite(make_scene_elements({}), mc::CompositionMode::normal));
+    EXPECT_FALSE(compositor.composite(make_scene_elements({}), mc::CompositionMode::normal).first);
 }
 
 TEST_F(DefaultDisplayBufferCompositor, composite_returns_true_when_scene_elements_is_not_empty_and_this_is_first_composite)
@@ -250,7 +255,7 @@ TEST_F(DefaultDisplayBufferCompositor, composite_returns_true_when_scene_element
         mt::fake_shared(mock_renderer),
         std::make_shared<mtd::StubOutputFilter>(),
         mr::null_compositor_report());
-    EXPECT_TRUE(compositor.composite(make_scene_elements({big}), mc::CompositionMode::normal));
+    EXPECT_TRUE(compositor.composite(make_scene_elements({big}), mc::CompositionMode::normal).first);
 }
 
 TEST_F(DefaultDisplayBufferCompositor, renderer_is_suspended_when_we_have_composited_twice_in_a_row_with_the_same_elements)
@@ -407,6 +412,7 @@ struct MockSceneElement : mc::SceneElement
     }
 
     MOCK_METHOD(std::shared_ptr<mir::graphics::Renderable>, renderable, (), (const, override));
+    MOCK_METHOD(SceneElementState, state, (), (const, override));
     MOCK_METHOD(void, rendered, (), (override));
     MOCK_METHOD(void, occluded, (), (override));
 };
@@ -457,6 +463,36 @@ TEST_F(DefaultDisplayBufferCompositor, marks_occluded_scene_elements)
     compositor.composite({element0_occluded, element1_rendered, element2_occluded}, mc::CompositionMode::normal);
 }
 
+TEST_F(DefaultDisplayBufferCompositor, content_status_only_counts_visible_elements)
+{
+    using State = mc::SceneElement::SceneElementState;
+    auto const pending = State::NewerBufferAvailable;
+    auto const latest = State::Latest;
+    auto lower = std::make_shared<mtd::StubSceneElement>(
+        std::make_shared<mtd::FakeRenderable>(geom::Rectangle{{10, 10}, {20, 20}}), pending);
+    auto upper = std::make_shared<mtd::StubSceneElement>(
+        std::make_shared<mtd::FakeRenderable>(geom::Rectangle{{0, 0}, {100, 100}}), latest);
+    auto offscreen = std::make_shared<mtd::StubSceneElement>(
+        std::make_shared<mtd::FakeRenderable>(geom::Rectangle{{10000, 10000}, {20, 20}}), pending);
+    auto visible_pending = std::make_shared<mtd::StubSceneElement>(
+        std::make_shared<mtd::FakeRenderable>(geom::Rectangle{{200, 200}, {20, 20}}), pending);
+
+    mc::DefaultDisplayBufferCompositor compositor(
+        display_sink, null_framebuffer_provider(), mt::fake_shared(mock_renderer),
+        std::make_shared<mtd::StubOutputFilter>(), mr::null_compositor_report());
+
+    EXPECT_EQ(compositor.composite({}, mc::CompositionMode::normal).second, mc::ContentStatus::LatestContentComposited);
+    EXPECT_EQ(
+        compositor.composite({lower, upper, offscreen}, mc::CompositionMode::normal).second,
+        mc::ContentStatus::LatestContentComposited);
+    EXPECT_EQ(
+        compositor.composite({lower, upper, visible_pending}, mc::CompositionMode::normal).second,
+        mc::ContentStatus::HasPendingContent);
+    EXPECT_EQ(
+        compositor.composite({visible_pending, upper}, mc::CompositionMode::recovery).second,
+        mc::ContentStatus::HasPendingContent);
+}
+
 TEST_F(DirectPresentationDefaultDisplayBufferCompositor, eligible_output_is_overlaid)
 {
     EXPECT_CALL(*output_filter, filter()).Times(1);
@@ -467,7 +503,19 @@ TEST_F(DirectPresentationDefaultDisplayBufferCompositor, eligible_output_is_over
     EXPECT_CALL(mock_renderer, render(_)).Times(0);
     EXPECT_CALL(display_sink, set_next_image(_)).Times(0);
 
-    EXPECT_TRUE(compositor->composite(make_scene_elements({fullscreen}), mc::CompositionMode::normal));
+    EXPECT_TRUE(compositor->composite(make_scene_elements({fullscreen}), mc::CompositionMode::normal).first);
+}
+
+TEST_F(DirectPresentationDefaultDisplayBufferCompositor, bypass_reports_pending_content)
+{
+    EXPECT_CALL(*framebuffer_provider, buffer_to_framebuffer(fullscreen->buffer()));
+    EXPECT_CALL(display_sink, overlay(ElementsAre(_))).WillOnce(Return(true));
+    auto element = std::make_shared<mtd::StubSceneElement>(
+        fullscreen, mc::SceneElement::SceneElementState::NewerBufferAvailable);
+
+    auto const [composited, status] = compositor->composite({element}, mc::CompositionMode::normal);
+    EXPECT_TRUE(composited);
+    EXPECT_EQ(status, mc::ContentStatus::HasPendingContent);
 }
 
 TEST_F(DirectPresentationDefaultDisplayBufferCompositor, disabled_overlay_composition_skips_planning_and_composites_full_scene)
@@ -479,7 +527,7 @@ TEST_F(DirectPresentationDefaultDisplayBufferCompositor, disabled_overlay_compos
     EXPECT_CALL(display_sink, overlay(_)).Times(0);
     expect_full_scene_composition({fullscreen, small});
 
-    EXPECT_TRUE(compositor->composite(make_scene_elements({fullscreen, small}), mc::CompositionMode::normal));
+    EXPECT_TRUE(compositor->composite(make_scene_elements({fullscreen, small}), mc::CompositionMode::normal).first);
 }
 
 TEST_F(MixedPresentationDefaultDisplayBufferCompositor, accepted_mixed_presentation_composites_only_the_compositing_layer)
@@ -489,7 +537,7 @@ TEST_F(MixedPresentationDefaultDisplayBufferCompositor, accepted_mixed_presentat
     EXPECT_CALL(*report, renderables_in_frame(compositor.get(), ElementsAre(fullscreen, small)));
     EXPECT_CALL(*report, rendered_frame(compositor.get()));
 
-    EXPECT_TRUE(compositor->composite(make_scene_elements({fullscreen, small}), mc::CompositionMode::normal));
+    EXPECT_TRUE(compositor->composite(make_scene_elements({fullscreen, small}), mc::CompositionMode::normal).first);
 }
 
 TEST_F(MixedPresentationDefaultDisplayBufferCompositor, direct_layer_import_failure_composites_full_scene_once)
@@ -501,7 +549,7 @@ TEST_F(MixedPresentationDefaultDisplayBufferCompositor, direct_layer_import_fail
     EXPECT_CALL(display_sink, overlay(_)).Times(0);
     expect_full_scene_composition({fullscreen, small});
 
-    EXPECT_TRUE(compositor->composite(make_scene_elements({fullscreen, small}), mc::CompositionMode::normal));
+    EXPECT_TRUE(compositor->composite(make_scene_elements({fullscreen, small}), mc::CompositionMode::normal).first);
 }
 
 TEST_F(MixedPresentationDefaultDisplayBufferCompositor, rejected_mixed_presentation_composites_every_renderable)
@@ -515,7 +563,7 @@ TEST_F(MixedPresentationDefaultDisplayBufferCompositor, rejected_mixed_presentat
     EXPECT_CALL(display_sink, overlay(_)).WillOnce(Return(false));
     expect_full_scene_composition({fullscreen, small});
 
-    EXPECT_TRUE(compositor->composite(make_scene_elements({fullscreen, small}), mc::CompositionMode::normal));
+    EXPECT_TRUE(compositor->composite(make_scene_elements({fullscreen, small}), mc::CompositionMode::normal).first);
 }
 
 TEST_F(MixedPresentationDefaultDisplayBufferCompositor, active_overlay_falls_back_to_full_scene_composition_when_plan_disappears)
@@ -526,7 +574,7 @@ TEST_F(MixedPresentationDefaultDisplayBufferCompositor, active_overlay_falls_bac
     EXPECT_CALL(display_sink, overlay(_)).Times(0);
     expect_full_scene_composition({fullscreen, small});
 
-    EXPECT_TRUE(compositor->composite(make_scene_elements({fullscreen, small}), mc::CompositionMode::normal));
+    EXPECT_TRUE(compositor->composite(make_scene_elements({fullscreen, small}), mc::CompositionMode::normal).first);
 }
 
 TEST_F(MixedPresentationDefaultDisplayBufferCompositor, eligible_output_is_composited_in_recovery_mode)
@@ -539,14 +587,14 @@ TEST_F(MixedPresentationDefaultDisplayBufferCompositor, eligible_output_is_compo
     EXPECT_CALL(mock_renderer, set_output_filter(mir_output_filter_none));
     expect_full_scene_composition({fullscreen});
 
-    EXPECT_TRUE(compositor->composite(make_scene_elements({fullscreen}), mc::CompositionMode::recovery));
+    EXPECT_TRUE(compositor->composite(make_scene_elements({fullscreen}), mc::CompositionMode::recovery).first);
 }
 
 TEST_F(MixedPresentationDefaultDisplayBufferCompositor, single_non_fullscreen_renderable_skips_bypass_for_mixed_presentation)
 {
     expect_mixed_presentation({small}, {}, small);
 
-    EXPECT_TRUE(compositor->composite(make_scene_elements({small}), mc::CompositionMode::normal));
+    EXPECT_TRUE(compositor->composite(make_scene_elements({small}), mc::CompositionMode::normal).first);
 }
 
 TEST_F(MixedPresentationDefaultDisplayBufferCompositor, single_fullscreen_renderable_bypasses_before_overlay_attempt)
@@ -558,7 +606,7 @@ TEST_F(MixedPresentationDefaultDisplayBufferCompositor, single_fullscreen_render
     EXPECT_CALL(display_sink, set_next_image(_)).Times(0);
     EXPECT_CALL(mock_renderer, suspend());
 
-    EXPECT_TRUE(compositor->composite(make_scene_elements({fullscreen}), mc::CompositionMode::normal));
+    EXPECT_TRUE(compositor->composite(make_scene_elements({fullscreen}), mc::CompositionMode::normal).first);
 }
 
 namespace
@@ -595,7 +643,7 @@ TEST_P(IneligibleDefaultDisplayBufferCompositor, ineligible_output_skips_bypass_
     EXPECT_CALL(mock_renderer, set_output_filter(filter));
     expect_full_scene_composition({fullscreen});
 
-    EXPECT_TRUE(compositor->composite(make_scene_elements({fullscreen}), mc::CompositionMode::normal));
+    EXPECT_TRUE(compositor->composite(make_scene_elements({fullscreen}), mc::CompositionMode::normal).first);
 }
 
 INSTANTIATE_TEST_SUITE_P(
@@ -637,7 +685,7 @@ TEST_P(UnusableLogicalPlanDefaultDisplayBufferCompositor, unusable_logical_plan_
     EXPECT_CALL(display_sink, overlay(_)).Times(0);
     expect_full_scene_composition({fullscreen, small});
 
-    EXPECT_TRUE(compositor->composite(make_scene_elements({fullscreen, small}), mc::CompositionMode::normal));
+    EXPECT_TRUE(compositor->composite(make_scene_elements({fullscreen, small}), mc::CompositionMode::normal).first);
 }
 
 INSTANTIATE_TEST_SUITE_P(
