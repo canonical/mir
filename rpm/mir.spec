@@ -281,6 +281,7 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/miral-shell.desktop
 %{_libdir}/libmircore.so.%{mircore_sover}
 %{_libdir}/libmircommon.so.%{mircommon_sover}
 %{_libdir}/libmirplatform.so.%{mirplatform_sover}
+%{_libdir}/libmirwayland_rs.so.%{mirplatform_sover}
 %dir %{_libdir}/%{name}
 
 %files lomiri-libs

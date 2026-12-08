@@ -25,7 +25,7 @@
 #include <set>
 #include <string>
 
-namespace mrs = mir::wayland_rs;
+namespace mrs = mir::wayland;
 
 using namespace testing;
 

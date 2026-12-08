@@ -1,0 +1,17 @@
+MIR_WAYLAND_RS_0 {
+global:
+  extern "C++" {
+    mir::wayland::*;
+    rust::*;
+    non-virtual?thunk?to?mir::wayland::*;
+    typeinfo?for?mir::wayland::*;
+    typeinfo?for?rust::*;
+    typeinfo?name?for?mir::wayland::*;
+    typeinfo?name?for?rust::*;
+    vtable?for?mir::wayland::*;
+    vtable?for?rust::*;
+  };
+  cxxbridge1$*;
+  mir$wayland$*;
+local: *;
+};

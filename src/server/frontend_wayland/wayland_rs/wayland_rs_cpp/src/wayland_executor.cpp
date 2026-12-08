@@ -18,7 +18,7 @@
 
 #include "wayland_rs/src/ffi.rs.h"
 
-namespace mrs = mir::wayland_rs;
+namespace mrs = mir::wayland;
 
 thread_local mrs::WaylandExecutor const* mrs::WaylandExecutor::dispatching_executor{nullptr};
 
