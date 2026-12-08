@@ -1,5 +1,12 @@
 name: Set up package proxy
 description: Start the Envoy package proxy and generate its interception certificate
+outputs:
+  proxy-url:
+    description: URL of the package proxy
+    value: ${{ steps.proxy-setup.outputs.proxy-url }}
+  proxy-ca:
+    description: Base64-encoded interception CA certificate
+    value: ${{ steps.proxy-setup.outputs.proxy-ca }}
 inputs:
   bind-address:
     description: Host address on which the proxy should listen
@@ -8,6 +15,7 @@ runs:
   using: composite
   steps:
   - name: Set up the package proxy
+    id: proxy-setup
     shell: bash
     env:
       PROXY_ADDRESS: ${{ inputs.bind-address }}
@@ -15,7 +23,7 @@ runs:
       sudo apt-get install --yes --no-install-recommends mkcert
 
       umask 077
-      PROXY_DIR="${RUNNER_TEMP}/sbuild-proxy"
+      PROXY_DIR="${RUNNER_TEMP}/package-proxy"
       mkdir "${PROXY_DIR}"
       mirrors=(
         archive.ubuntu.com azure.archive.ubuntu.com security.ubuntu.com ports.ubuntu.com
@@ -30,21 +38,40 @@ runs:
       mv "${PROXY_DIR}/rootCA.pem" "${PROXY_DIR}/ca.crt"
       rm "${PROXY_DIR}/rootCA-key.pem"
 
-      {
-      echo "PROXY_ADDRESS=${PROXY_ADDRESS}"
-      echo "SBUILD_PROXY_UID=$(id -u)"
-      echo "SBUILD_PROXY_GID=$(id -g)"
-      echo "MIR_SBUILD_PROXY_URL=http://${PROXY_ADDRESS}:3128"
-      echo "http_proxy=http://${PROXY_ADDRESS}:3128"
-      echo "https_proxy=http://${PROXY_ADDRESS}:3128"
-      echo "HTTP_PROXY=http://${PROXY_ADDRESS}:3128"
-      echo "HTTPS_PROXY=http://${PROXY_ADDRESS}:3128"
-      echo "MIR_SBUILD_PROXY_CA=$(base64 --wrap=0 "${PROXY_DIR}/ca.crt")"
-      } >> "$GITHUB_ENV"
+      echo "proxy-url=http://${PROXY_ADDRESS}:3128" >> "$GITHUB_OUTPUT"
+      echo "proxy-ca=$(base64 --wrap=0 "${PROXY_DIR}/ca.crt")" >> "$GITHUB_OUTPUT"
+      echo "proxy-uid=$(id -u)" >> "$GITHUB_OUTPUT"
+      echo "proxy-gid=$(id -g)" >> "$GITHUB_OUTPUT"
+      echo "proxy-ca-path=$(sudo mktemp /usr/local/share/ca-certificates/mir-package-proxy-XXXXXXXX.crt)" >> "$GITHUB_OUTPUT"
+
+  - name: Register package proxy CA cleanup
+    uses: ./.github/actions/package-proxy/cleanup
+    env:
+      PROXY_CA_CERT: ${{ steps.proxy-setup.outputs.proxy-ca-path }}
 
   - name: Start the package proxy
     uses: hoverkraft-tech/compose-action@b659c744ee9bed25aea2307c017ad849bd104433 # v3.2.0
+    env:
+      PROXY_ADDRESS: ${{ inputs.bind-address }}
+      PROXY_UID: ${{ steps.proxy-setup.outputs.proxy-uid }}
+      PROXY_GID: ${{ steps.proxy-setup.outputs.proxy-gid }}
     with:
       compose-file: spread/spread-envoy.compose.yaml
       up-flags: --detach
       services-log-level: info
+
+  - name: Set proxy environment
+    shell: bash
+    env:
+      PROXY_URL: ${{ steps.proxy-setup.outputs.proxy-url }}
+      PROXY_CA_CERT: ${{ steps.proxy-setup.outputs.proxy-ca-path }}
+    run: |
+      sudo install -m 644 "${RUNNER_TEMP}/package-proxy/ca.crt" "$PROXY_CA_CERT"
+      sudo update-ca-certificates
+
+      {
+        echo "http_proxy=${PROXY_URL}"
+        echo "https_proxy=${PROXY_URL}"
+        echo "HTTP_PROXY=${PROXY_URL}"
+        echo "HTTPS_PROXY=${PROXY_URL}"
+      } >> "$GITHUB_ENV"

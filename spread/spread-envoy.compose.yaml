@@ -8,7 +8,7 @@ services:
     - "${PROXY_ADDRESS:?}:3128:3128"
     restart: on-failure
     read_only: true
-    user: "${SBUILD_PROXY_UID:?}:${SBUILD_PROXY_GID:?}"
+    user: "${PROXY_UID:?}:${PROXY_GID:?}"
     cap_drop:
     - ALL
     volumes:
@@ -19,13 +19,13 @@ services:
       bind:
         create_host_path: false
     - type: bind
-      source: "${RUNNER_TEMP:?}/sbuild-proxy"
+      source: "${RUNNER_TEMP:?}/package-proxy"
       target: /etc/envoy
       read_only: true
       bind:
         create_host_path: false
     tmpfs:
-    - "/run/mir-sbuild-proxy:uid=${SBUILD_PROXY_UID:?},gid=${SBUILD_PROXY_GID:?},mode=0700"
+    - "/run/mir-sbuild-proxy:uid=${PROXY_UID:?},gid=${PROXY_GID:?},mode=0700"
     entrypoint: [envoy]
     command:
     - -c
