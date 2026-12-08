@@ -363,7 +363,9 @@ protected:
     virtual std::shared_ptr<shell::Shell>  wrap_shell(
         std::shared_ptr<shell::Shell> const& wrapped);
 
-    /** Wrappers forwarding pointer usability must also notify observers registered on them. */
+    /** A wrapper that forwards pointer usability must also call its own base-class implementation,
+     *  so observers registered on the wrapper receive those notifications.
+     */
     virtual std::shared_ptr<input::CursorObserverMultiplexer>  wrap_cursor_observer_multiplexer(
         std::shared_ptr<input::CursorObserverMultiplexer> const& wrapped);
 /** @} */

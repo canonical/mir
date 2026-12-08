@@ -25,7 +25,6 @@
 #include <mir/scene/surface.h>
 
 #include <exception>
-#include <experimental/scope>
 #include <mutex>
 #include <map>
 
@@ -215,79 +214,38 @@ mi::CursorController::~CursorController()
     }
 }
 
-auto mi::CursorController::set_cursor_image_locked(std::unique_lock<std::mutex>& lock,
+void mi::CursorController::set_cursor_image_locked(std::unique_lock<std::mutex>& lock,
     std::shared_ptr<mg::CursorImage> image)
-    -> std::optional<ImageUpdate>
 {
     if (current_cursor == image)
-    {
-        return std::nullopt;
-    }
+        return;
 
     current_cursor = image;
-    auto const generation = ++image_generation;
     auto const visible = visibility.visible();
 
     lock.unlock();
 
     apply_to_cursor(visible, image);
 
-    if (image && !is_empty(image))
-        return ImageUpdate{image, generation};
-
-    return ImageUpdate{std::shared_ptr<mg::CursorImage>{}, generation};
+    cursor_observer->image_set_to(image && !is_empty(image) ? image : nullptr);
 }
 
-auto mi::CursorController::update_cursor_image_locked(std::unique_lock<std::mutex>& lock)
-    -> std::optional<ImageUpdate>
+void mi::CursorController::update_cursor_image_locked(std::unique_lock<std::mutex>& lock)
 {
     if (auto const surface = input_targets->input_surface_at(cursor_location))
     {
-        return set_cursor_image_locked(lock, surface->cursor_image());
+        set_cursor_image_locked(lock, surface->cursor_image());
     }
-
-    return set_cursor_image_locked(lock, default_cursor_image);
-}
-
-void mi::CursorController::notify_image_if_current(ImageUpdate const& update)
-{
-    std::unique_lock lock{cursor_state_guard};
-    if (update.generation != image_generation)
-        return;
-
-    pending_image_notification = update.image;
-    if (notifying_image)
-        return;
-
-    notifying_image = true;
-    // Observers may re-enter the controller. Drain updates outside the lock, with only one
-    // notifier at a time, so an older callback cannot finish after a newer callback.
-    auto reset_notifier = std::experimental::scope_exit([this, &lock]
-        {
-            if (!lock.owns_lock())
-                lock.lock();
-            notifying_image = false;
-        });
-    while (pending_image_notification)
+    else
     {
-        auto image = std::move(*pending_image_notification);
-        pending_image_notification.reset();
-        lock.unlock();
-        cursor_observer->image_set_to(image);
-        lock.lock();
+        set_cursor_image_locked(lock, default_cursor_image);
     }
 }
 
 void mi::CursorController::update_cursor_image()
 {
-    std::optional<ImageUpdate> update;
-    {
-        std::unique_lock lock{cursor_state_guard};
-        update = update_cursor_image_locked(lock);
-    }
-
-    if (update)
-        notify_image_if_current(*update);
+    std::unique_lock lock{cursor_state_guard};
+    update_cursor_image_locked(lock);
 }
 
 void mi::CursorController::cursor_moved_to(float abs_x, float abs_y)
@@ -295,18 +253,14 @@ void mi::CursorController::cursor_moved_to(float abs_x, float abs_y)
     auto const new_location = geom::Point{geom::X{abs_x}, geom::Y{abs_y}};
 
     std::shared_ptr<ms::Surface> di;
-    std::optional<ImageUpdate> update;
     {
         std::unique_lock lock{cursor_state_guard};
 
         cursor_location = new_location;
 
         di = drag_icon.lock();
-        update = update_cursor_image_locked(lock);
+        update_cursor_image_locked(lock);
     }
-
-    if (update)
-        notify_image_if_current(*update);
 
     cursor->move_to(new_location);
     if (di)
@@ -365,19 +319,7 @@ void mir::input::CursorController::update_visibility(VisibilityChange change)
         di = drag_icon.lock();
     }
 
-    if (is_visible)
-    {
-        if (!was_visible)
-        {
-            cursor_observer->pointer_usable();
-            apply_to_cursor(true, image);
-            if (di)
-            {
-                di->show();
-            }
-        }
-    }
-    else
+    if (!is_visible)
     {
         apply_to_cursor(false, image);
         if (di)
@@ -385,8 +327,15 @@ void mir::input::CursorController::update_visibility(VisibilityChange change)
             di->hide();
         }
         if (was_visible)
-        {
             cursor_observer->pointer_unusable();
+    }
+    else if (!was_visible)
+    {
+        cursor_observer->pointer_usable();
+        apply_to_cursor(true, image);
+        if (di)
+        {
+            di->show();
         }
     }
 }
@@ -413,15 +362,9 @@ void mir::input::CursorController::apply_to_cursor(bool visible, std::shared_ptr
 
 void mir::input::CursorController::image_set_to(std::shared_ptr<mg::CursorImage> new_image)
 {
-    std::optional<ImageUpdate> update;
-    {
-        std::unique_lock lock{cursor_state_guard};
-        default_cursor_image = new_image;
-        update = update_cursor_image_locked(lock);
-    }
-
-    if (update)
-        notify_image_if_current(*update);
+    std::unique_lock lock{cursor_state_guard};
+    default_cursor_image = new_image;
+    update_cursor_image_locked(lock);
 }
 
 void mir::input::CursorController::set_drag_icon(std::weak_ptr<scene::Surface> icon)
