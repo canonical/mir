@@ -15,11 +15,11 @@
  */
 
 #include "multi_threaded_compositor.h"
+#include "default_display_buffer_compositor.h"
 #include <mir/compositor/scene_element.h>
 #include <mir/graphics/cursor.h>
 #include <mir/graphics/display.h>
 #include <mir/graphics/display_sink.h>
-#include <mir/compositor/display_buffer_compositor.h>
 #include <mir/compositor/display_buffer_compositor_factory.h>
 #include <mir/compositor/display_listener.h>
 #include <mir/compositor/scene.h>
@@ -198,8 +198,20 @@ public:
                                 scene_elements.push_back(std::make_shared<CursorSceneElement>(cursor_renderable));
                         }
 
-                        if (compositor->composite(std::move(scene_elements), mode))
+                        if (auto* content_aware = dynamic_cast<ContentAwareDisplayBufferCompositor*>(compositor.get()))
+                        {
+                            auto const result = content_aware->composite_with_content_status(
+                                std::move(scene_elements), mode);
+                            needs_post |= result.composited;
+                            if (result.has_pending_content)
+                            {
+                                wakeup.raise();
+                            }
+                        }
+                        else if (compositor->composite(std::move(scene_elements), mode))
+                        {
                             needs_post = true;
+                        }
                     }
 
                     // We can skip the post if none of the compositors ended up compositing

@@ -14,6 +14,7 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include "src/server/compositor/buffer_availability.h"
 #include <mir/geometry/forward.h>
 #include <mir/test/doubles/stub_buffer.h>
 #include "src/server/compositor/multi_monitor_arbiter.h"
@@ -134,6 +135,29 @@ TEST_F(MultiMonitorArbiter, compositor_access)
     arbiter->submit_buffer(buffer, size, source);
     auto cbuffer = arbiter->compositor_acquire(this);
     EXPECT_THAT(cbuffer->claim_buffer(), IsSameBufferAs(buffers[0]));
+}
+
+TEST_F(MultiMonitorArbiter, reports_newer_content_only_while_a_buffer_is_pending)
+{
+    int fast_output;
+    int slow_output;
+    auto [buffer, size, source] = default_submission_data_from_buffer(buffers[0]);
+    arbiter->submit_buffer(buffer, size, source);
+    arbiter->compositor_acquire(&fast_output)->claim_buffer();
+
+    auto const current = arbiter->compositor_acquire(&slow_output);
+    EXPECT_FALSE(mc::has_newer_buffer_available(*current));
+
+    std::tie(buffer, size, source) = default_submission_data_from_buffer(buffers[1]);
+    arbiter->submit_buffer(buffer, size, source);
+
+    auto const behind = arbiter->compositor_acquire(&slow_output);
+    EXPECT_TRUE(mc::has_newer_buffer_available(*behind));
+    EXPECT_THAT(behind->claim_buffer(), IsSameBufferAs(buffers[0]));
+
+    auto const latest = arbiter->compositor_acquire(&slow_output);
+    EXPECT_FALSE(mc::has_newer_buffer_available(*latest));
+    EXPECT_THAT(latest->claim_buffer(), IsSameBufferAs(buffers[1]));
 }
 
 TEST_F(MultiMonitorArbiter, compositor_release_sends_buffer_back)
