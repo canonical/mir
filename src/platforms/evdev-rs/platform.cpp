@@ -136,8 +136,8 @@ public:
             return std::nullopt;
 
         mi::TouchpadSettings result;
-        result.click_mode = static_cast<MirTouchpadClickMode>(touchpad_settings.click_mode);
-        result.scroll_mode = static_cast<MirTouchpadScrollMode>(touchpad_settings.scroll_mode);
+        result.click_mode = touchpad_settings.click_mode;
+        result.scroll_mode = touchpad_settings.scroll_mode;
         result.button_down_scroll_button = touchpad_settings.button_down_scroll_button;
         result.tap_to_click = touchpad_settings.tap_to_click;
         result.disable_while_typing = touchpad_settings.disable_while_typing;

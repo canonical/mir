@@ -254,8 +254,8 @@ impl LibinputDevice {
 
         TouchpadSettingsData {
             is_set: true,
-            click_mode: click_mode.repr,
-            scroll_mode: scroll_mode.repr,
+            click_mode,
+            scroll_mode,
             button_down_scroll_button: device.config_scroll_button() as i32,
             tap_to_click: device.config_tap_enabled(),
             disable_while_typing: device.config_dwt_enabled(),
@@ -303,21 +303,20 @@ impl LibinputDevice {
     }
 }
 
-fn apply_scroll_mode(device: &mut input::Device, scroll_mode: i32) {
+fn apply_scroll_mode(device: &mut input::Device, scroll_mode: MirTouchpadScrollMode) {
     let method = match scroll_mode {
-        x if x == MirTouchpadScrollMode::mir_touchpad_scroll_mode_none.repr => {
-            Some(input::ScrollMethod::NoScroll)
-        }
-        x if x == MirTouchpadScrollMode::mir_touchpad_scroll_mode_two_finger_scroll.repr => {
+        MirTouchpadScrollMode::mir_touchpad_scroll_mode_none => Some(input::ScrollMethod::NoScroll),
+        MirTouchpadScrollMode::mir_touchpad_scroll_mode_two_finger_scroll => {
             Some(input::ScrollMethod::TwoFinger)
         }
-        x if x == MirTouchpadScrollMode::mir_touchpad_scroll_mode_edge_scroll.repr => {
+        MirTouchpadScrollMode::mir_touchpad_scroll_mode_edge_scroll => {
             Some(input::ScrollMethod::Edge)
         }
-        x if x == MirTouchpadScrollMode::mir_touchpad_scroll_mode_button_down_scroll.repr => {
+        MirTouchpadScrollMode::mir_touchpad_scroll_mode_button_down_scroll => {
             Some(input::ScrollMethod::OnButtonDown)
         }
-        // The input crate has no circular scroll method.
+        // TODO: The input crate has no circular scroll method until libinput_1_32. We should
+        // update when we are sufficiently motivated.
         _ => None,
     };
 
@@ -325,7 +324,7 @@ fn apply_scroll_mode(device: &mut input::Device, scroll_mode: i32) {
     if !applied {
         let default_method = device.config_scroll_default_method();
         eprintln!(
-            "On device '{}': Failed to set scroll mode to {}, using default ({:?})",
+            "On device '{}': Failed to set scroll mode to {:?}, using default ({:?})",
             device.name(),
             scroll_mode,
             default_method
@@ -336,12 +335,12 @@ fn apply_scroll_mode(device: &mut input::Device, scroll_mode: i32) {
     }
 }
 
-fn apply_click_mode(device: &mut input::Device, click_mode: i32) {
+fn apply_click_mode(device: &mut input::Device, click_mode: MirTouchpadClickMode) {
     let method = match click_mode {
-        x if x == MirTouchpadClickMode::mir_touchpad_click_mode_area_to_click.repr => {
+        MirTouchpadClickMode::mir_touchpad_click_mode_area_to_click => {
             Some(input::ClickMethod::ButtonAreas)
         }
-        x if x == MirTouchpadClickMode::mir_touchpad_click_mode_finger_count.repr => {
+        MirTouchpadClickMode::mir_touchpad_click_mode_finger_count => {
             Some(input::ClickMethod::Clickfinger)
         }
         _ => None,
@@ -350,7 +349,7 @@ fn apply_click_mode(device: &mut input::Device, click_mode: i32) {
     if !set_click_method(device, method) {
         let default_method = device.config_click_default_method();
         eprintln!(
-            "On device '{}': Failed to set click mode to {}, using default ({:?})",
+            "On device '{}': Failed to set click mode to {:?}, using default ({:?})",
             device.name(),
             click_mode,
             default_method
