@@ -37,9 +37,16 @@ After it completes, verify:
 1. A `vX.Y.Z-rc` tag exists.
 1. The release PR was created when run from `main`, with a comment containing the GitHub-generated release notes.
 
-For a new minor series, activate Read the Docs version `X.Y` for `release/X.Y`.
-Make sure that the versioned link in the release notes index opens the page.
-For a patch release, reuse the existing page and version.
+For a new minor series, publish the `release/X.Y` documentation on Read the Docs.
+The release notes index on `main` links to the series page in the `X.Y` documentation version,
+but Read the Docs does not activate new branches automatically:
+
+1. In the Mir project on Read the Docs, open the **Versions** list.
+1. Edit the `release/X.Y` version, select **Active**, set its slug to `X.Y`, and save. This starts a build.
+1. When the build finishes, open the published documentation for `main`
+   and check that the `Mir X.Y` link in the release notes index opens the series page.
+
+For a patch release, the `X.Y` version is already active and rebuilds on every push to `release/X.Y`.
 
 The release PR should have minimal changes on top of `main`,
 but if bugs or features are deemed to fit the release, they can be cherry-picked into the release branch.
