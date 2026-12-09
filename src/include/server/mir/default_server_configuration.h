@@ -365,6 +365,10 @@ protected:
     virtual std::shared_ptr<shell::Shell>  wrap_shell(
         std::shared_ptr<shell::Shell> const& wrapped);
 
+    /** The input dispatcher registers on the returned multiplexer to learn when the pointer becomes
+     *  usable or unusable. A wrapper that overrides pointer_usable() or pointer_unusable() must call
+     *  the CursorObserverMultiplexer base implementation so that the dispatcher is notified.
+     */
     virtual std::shared_ptr<input::CursorObserverMultiplexer>  wrap_cursor_observer_multiplexer(
         std::shared_ptr<input::CursorObserverMultiplexer> const& wrapped);
 /** @} */

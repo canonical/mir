@@ -26,7 +26,9 @@
 
 #include <mir_toolkit/cursors.h>
 
+#include <mir/executor.h>
 #include <mir/test/fake_shared.h>
+#include <mir/test/doubles/explicit_executor.h>
 #include <mir/test/doubles/stub_surface.h>
 #include <mir/test/doubles/mock_cursor.h>
 #include <mir/test/doubles/mock_surface.h>
@@ -39,8 +41,12 @@
 #include <memory>
 #include <mutex>
 #include <algorithm>
+#include <cstdlib>
+#include <functional>
+#include <optional>
 
 #include <cassert>
+#include <unistd.h>
 
 namespace mi = mir::input;
 namespace mg = mir::graphics;
@@ -53,6 +59,19 @@ using namespace ::testing;
 
 namespace
 {
+
+void completes_without_deadlock(std::function<void()> const& action)
+{
+    // A deadlocked child must not prevent the rest of the test suite from running.
+    EXPECT_EXIT(
+        {
+            alarm(10);
+            action();
+            _exit(testing::Test::HasFailure() ? EXIT_FAILURE : EXIT_SUCCESS);
+        },
+        ExitedWithCode(EXIT_SUCCESS),
+        "");
+}
 
 struct NamedCursorImage : public mg::CursorImage
 {
@@ -275,13 +294,15 @@ TEST_F(TestCursorController, cursor_is_initially_hidden)
 
     EXPECT_CALL(cursor, hide()).Times(1);
 
-    mi::CursorController controller{ mt::fake_shared(targets), mt::fake_shared(cursor), default_cursor_image, cursor_observer};
+    mi::CursorController controller{
+        mt::fake_shared(targets), mt::fake_shared(cursor), default_cursor_image, cursor_observer, mir::immediate_executor};
 }
 
 TEST_F(TestCursorController, forwards_pointer_usable)
 {
     StubScene targets({});
-    mi::CursorController controller{ mt::fake_shared(targets), mt::fake_shared(cursor), default_cursor_image, cursor_observer};
+    mi::CursorController controller{
+        mt::fake_shared(targets), mt::fake_shared(cursor), default_cursor_image, cursor_observer, mir::immediate_executor};
 
     EXPECT_CALL(*cursor_observer, pointer_usable());
 
@@ -291,7 +312,8 @@ TEST_F(TestCursorController, forwards_pointer_usable)
 TEST_F(TestCursorController, doesnt_forward_pointer_usable_if_state_unchanged)
 {
     StubScene targets({});
-    mi::CursorController controller{ mt::fake_shared(targets), mt::fake_shared(cursor), default_cursor_image, cursor_observer};
+    mi::CursorController controller{
+        mt::fake_shared(targets), mt::fake_shared(cursor), default_cursor_image, cursor_observer, mir::immediate_executor};
 
     EXPECT_CALL(*cursor_observer, pointer_usable()).Times(1);
 
@@ -302,7 +324,8 @@ TEST_F(TestCursorController, doesnt_forward_pointer_usable_if_state_unchanged)
 TEST_F(TestCursorController, starts_in_unusable_state)
 {
     StubScene targets({});
-    mi::CursorController controller{ mt::fake_shared(targets), mt::fake_shared(cursor), default_cursor_image, cursor_observer};
+    mi::CursorController controller{
+        mt::fake_shared(targets), mt::fake_shared(cursor), default_cursor_image, cursor_observer, mir::immediate_executor};
 
     EXPECT_CALL(*cursor_observer, pointer_unusable()).Times(0);
 
@@ -313,7 +336,8 @@ TEST_F(TestCursorController, starts_in_unusable_state)
 TEST_F(TestCursorController, forwards_pointer_unusable)
 {
     StubScene targets({});
-    mi::CursorController controller{ mt::fake_shared(targets), mt::fake_shared(cursor), default_cursor_image, cursor_observer};
+    mi::CursorController controller{
+        mt::fake_shared(targets), mt::fake_shared(cursor), default_cursor_image, cursor_observer, mir::immediate_executor};
 
     EXPECT_CALL(*cursor_observer, pointer_unusable());
 
@@ -324,7 +348,8 @@ TEST_F(TestCursorController, forwards_pointer_unusable)
 TEST_F(TestCursorController, doesnt_forward_pointer_unusable_if_state_unchanged)
 {
     StubScene targets({});
-    mi::CursorController controller{ mt::fake_shared(targets), mt::fake_shared(cursor), default_cursor_image, cursor_observer};
+    mi::CursorController controller{
+        mt::fake_shared(targets), mt::fake_shared(cursor), default_cursor_image, cursor_observer, mir::immediate_executor};
 
     EXPECT_CALL(*cursor_observer, pointer_unusable()).Times(1);
 
@@ -341,7 +366,8 @@ TEST_F(TestCursorController, cursor_is_shown_when_pointing_becomes_usable)
 {
     StubScene targets({});
     EXPECT_CALL(cursor, hide()).Times(1);
-    mi::CursorController controller{ mt::fake_shared(targets), mt::fake_shared(cursor), default_cursor_image, cursor_observer};
+    mi::CursorController controller{
+        mt::fake_shared(targets), mt::fake_shared(cursor), default_cursor_image, cursor_observer, mir::immediate_executor};
     Mock::VerifyAndClearExpectations(&cursor);
 
     EXPECT_CALL(cursor, show(_)).Times(1);
@@ -352,7 +378,8 @@ TEST_F(TestCursorController, cursor_is_hidden_when_pointing_becomes_unusable)
 {
     StubScene targets({});
     EXPECT_CALL(cursor, hide()).Times(1);
-    mi::CursorController controller{ mt::fake_shared(targets), mt::fake_shared(cursor), default_cursor_image, cursor_observer};
+    mi::CursorController controller{
+        mt::fake_shared(targets), mt::fake_shared(cursor), default_cursor_image, cursor_observer, mir::immediate_executor};
     EXPECT_CALL(cursor, show(_)).Times(1);
     controller.pointer_usable();
     Mock::VerifyAndClearExpectations(&cursor);
@@ -368,7 +395,8 @@ TEST_F(TestCursorController, changed_cursor_image_is_not_shown_until_pointing_be
     StubScene targets({mt::fake_shared(surface)});
 
     EXPECT_CALL(cursor, hide()).Times(AnyNumber());
-    mi::CursorController controller{ mt::fake_shared(targets), mt::fake_shared(cursor), default_cursor_image, cursor_observer};
+    mi::CursorController controller{
+        mt::fake_shared(targets), mt::fake_shared(cursor), default_cursor_image, cursor_observer, mir::immediate_executor};
 
     surface.set_cursor_image_without_notifications(
         std::make_shared<NamedCursorImage>(cursor_name_2));
@@ -393,7 +421,8 @@ struct TestController : mi::CursorController
             (EXPECT_CALL(cursor, hide()).Times(AnyNumber()), mt::fake_shared(targets)),
             mt::fake_shared(cursor),
             default_cursor_image,
-            cursor_observer)
+            cursor_observer,
+            mir::immediate_executor)
     {
         EXPECT_CALL(cursor, show(_)).Times(AnyNumber());
         pointer_usable();
@@ -594,6 +623,134 @@ TEST_F(TestCursorController, forwards_cursor_moved_to)
     EXPECT_CALL(*cursor_observer, cursor_moved_to(abs_x, abs_y));
 
     controller.cursor_moved_to(abs_x, abs_y);
+}
+
+TEST_F(TestCursorController, set_hidden_updates_cursor_and_pointer_visibility)
+{
+    StubScene targets{};
+    TestController controller{targets, cursor, default_cursor_image, cursor_observer};
+
+    {
+        InSequence sequence;
+        EXPECT_CALL(*cursor_observer, pointer_unusable()).Times(1);
+        EXPECT_CALL(cursor, hide()).Times(1);
+        EXPECT_CALL(*cursor_observer, pointer_usable()).Times(1);
+        EXPECT_CALL(cursor, show(_)).Times(1);
+    }
+    controller.set_hidden(true);
+    controller.set_hidden(false);
+}
+
+TEST_F(TestCursorController, cursor_image_change_is_not_shown_while_hidden)
+{
+    StubInputSurface surface{rect_1_1_1_1, std::make_shared<NamedCursorImage>(cursor_name_1)};
+    StubScene targets({mt::fake_shared(surface)});
+    TestController controller{targets, cursor, default_cursor_image, cursor_observer};
+    controller.set_hidden(true);
+
+    EXPECT_CALL(cursor, show(_)).Times(0);
+
+    controller.cursor_moved_to(1.0f, 1.0f);
+}
+
+struct TestCursorControllerQueuedUpdates : TestCursorController
+{
+    TestCursorControllerQueuedUpdates()
+    {
+        EXPECT_CALL(cursor, hide()).Times(AnyNumber());
+        EXPECT_CALL(cursor, show(_)).Times(AnyNumber());
+        controller->pointer_usable();
+        executor.execute();
+        Mock::VerifyAndClearExpectations(&cursor);
+    }
+
+    ~TestCursorControllerQueuedUpdates()
+    {
+        executor.execute();
+    }
+
+    StubScene targets{};
+    mtd::ExplicitExecutor executor;
+    std::optional<mi::CursorController> controller{std::in_place,
+        mt::fake_shared(targets), mt::fake_shared(cursor), default_cursor_image, cursor_observer, executor};
+};
+
+TEST_F(TestCursorControllerQueuedUpdates, image_update_queued_before_hiding_does_not_show_the_cursor)
+{
+    controller->image_set_to(std::make_shared<NamedCursorImage>(cursor_name_1));
+    controller->set_hidden(true);
+
+    EXPECT_CALL(cursor, show(_)).Times(0);
+    EXPECT_CALL(cursor, hide()).Times(AtLeast(1));
+
+    executor.execute();
+}
+
+TEST_F(TestCursorControllerQueuedUpdates, hide_queued_before_showing_does_not_hide_the_cursor)
+{
+    controller->set_hidden(true);
+    controller->image_set_to(std::make_shared<NamedCursorImage>(cursor_name_1));
+    controller->set_hidden(false);
+
+    EXPECT_CALL(cursor, hide()).Times(0);
+    EXPECT_CALL(cursor, show(CursorNamed(cursor_name_1))).Times(AtLeast(1));
+
+    executor.execute();
+}
+
+TEST_F(TestCursorControllerQueuedUpdates, pointer_visibility_is_notified_before_queued_update_runs)
+{
+    EXPECT_CALL(*cursor_observer, pointer_unusable()).Times(1);
+    EXPECT_CALL(cursor, hide()).Times(0);
+
+    controller->set_hidden(true);
+
+    Mock::VerifyAndClearExpectations(cursor_observer.get());
+    Mock::VerifyAndClearExpectations(&cursor);
+}
+
+TEST_F(TestCursorControllerQueuedUpdates, queued_update_does_nothing_after_controller_is_destroyed)
+{
+    controller->set_hidden(true);
+    controller.reset();
+
+    EXPECT_CALL(cursor, show(_)).Times(0);
+    EXPECT_CALL(cursor, hide()).Times(0);
+
+    executor.execute();
+}
+
+// The software cursor emits scene_changed() from show() and hide(), which re-enters the controller
+TEST_F(TestCursorController, cursor_may_reenter_controller_from_show_and_hide)
+{
+    completes_without_deadlock([&]
+    {
+        StubScene targets{};
+        TestController controller{targets, cursor, default_cursor_image, cursor_observer};
+        auto image = std::make_shared<NamedCursorImage>(cursor_name_1);
+
+        ON_CALL(cursor, show(_)).WillByDefault([&](auto const&) { controller.update_cursor_image(); });
+        ON_CALL(cursor, hide()).WillByDefault([&] { controller.update_cursor_image(); });
+
+        controller.image_set_to(image);
+        controller.set_hidden(true);
+        controller.set_hidden(false);
+        controller.pointer_unusable();
+        controller.pointer_usable();
+    });
+}
+
+TEST_F(TestCursorController, first_pointing_device_shows_a_previously_hidden_cursor)
+{
+    StubScene targets{};
+    TestController controller{targets, cursor, default_cursor_image, cursor_observer};
+    controller.pointer_unusable();
+    controller.set_hidden(true);
+
+    EXPECT_CALL(cursor, show(_)).Times(1);
+    EXPECT_CALL(*cursor_observer, pointer_usable()).Times(1);
+
+    controller.pointer_usable();
 }
 
 struct TestCursorControllerDragIcon : public TestCursorController

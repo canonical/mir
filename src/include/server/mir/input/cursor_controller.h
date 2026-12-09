@@ -20,12 +20,15 @@
 #include <mir/input/cursor_observer.h>
 #include <mir/frontend/drag_icon_controller.h>
 #include <mir/geometry/point.h>
+#include <mir/synchronised.h>
 
+#include <functional>
 #include <memory>
-#include <mutex>
 
 namespace mir
 {
+class Executor;
+
 namespace graphics
 {
 class Cursor;
@@ -43,11 +46,14 @@ class Scene;
 class CursorController : public CursorObserver, public frontend::DragIconController
 {
 public:
+    /// \param cursor_executor  Serializes updates to \p cursor. These are not made inline because
+    ///                         graphics::Cursor::show() and hide() may call back into the controller.
     CursorController(
         std::shared_ptr<Scene> const& input_targets,
         std::shared_ptr<graphics::Cursor> const& cursor,
         std::shared_ptr<graphics::CursorImage> const& default_cursor_image,
-        std::shared_ptr<CursorObserver> const& downstream_observer);
+        std::shared_ptr<CursorObserver> const& downstream_observer,
+        Executor& cursor_executor);
     virtual ~CursorController();
 
     void cursor_moved_to(float abs_x, float abs_y) override;
@@ -60,28 +66,39 @@ public:
 
     void pointer_unusable() override;
 
+    // Hides (or stops hiding) the cursor independently of whether a pointing device is attached.
+    // The cursor is visible only while it is usable and not hidden. Attaching the first pointing
+    // device clears the hidden state.
+    void set_hidden(bool hide);
+
     void image_set_to(std::shared_ptr<graphics::CursorImage> new_image) override;
 
     void set_drag_icon(std::weak_ptr<scene::Surface> icon) override;
 
 private:
+    struct State
+    {
+        auto visible() const -> bool { return usable && !hidden; }
+
+        geometry::Point location{};
+        std::shared_ptr<graphics::CursorImage> default_image;
+        std::shared_ptr<graphics::CursorImage> image;
+        std::weak_ptr<scene::Surface> drag_icon{};
+        bool usable{false};
+        bool hidden{false};
+    };
+
     std::shared_ptr<Scene> const input_targets;
     std::shared_ptr<graphics::Cursor> const cursor;
-    std::shared_ptr<graphics::CursorImage> default_cursor_image;
     std::shared_ptr<CursorObserver> const cursor_observer;
+    Executor& cursor_executor;
     std::weak_ptr<scene::Observer> observer;    // Not mutated after construction
+    // Shared with queued cursor updates, which do nothing once the controller is destroyed
+    std::shared_ptr<Synchronised<State>> const state;
 
-    std::mutex cursor_state_guard;
-    geometry::Point cursor_location;
-    std::shared_ptr<graphics::CursorImage> current_cursor;
-    bool usable = false;
-    std::weak_ptr<scene::Surface> drag_icon;
-
-    // Used only to serialize calls to pointer_usable()/pointer_unusable()
-    std::mutex serialize_pointer_usable_unusable;
-
-    void update_cursor_image_locked(std::unique_lock<std::mutex>&);
-    void set_cursor_image_locked(std::unique_lock<std::mutex>&, std::shared_ptr<graphics::CursorImage> const& image);
+    void change_visibility(std::function<void(State&)> const& change);
+    auto update_image(State& state) -> bool;
+    void schedule_cursor_update();
 };
 
 }
