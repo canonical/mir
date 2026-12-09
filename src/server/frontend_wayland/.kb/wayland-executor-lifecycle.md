@@ -9,7 +9,7 @@ IMPORTANT: Read the `.kb/agents.md` file.
 
 ## §1 - Wayland thread affinity
 
-- There is only one Wayland dispatch thread per process (owned by [`WaylandConnector`](../wayland_connector.cpp), with a single [`WaylandExecutor`](../wayland_executor.cpp)). While dispatching, touch Wayland objects only on that `wl_event_loop` thread; marshal off-thread work via [`WaylandExecutor::spawn()`](../wayland_executor.cpp). Exception: connector construction/teardown (wayland-connector-lifecycle.md§3).
+- Each running [`WaylandConnector`](../wayland_connector.cpp) has its own dispatch thread and [`WaylandExecutor`](../wayland_executor.cpp). Multiple compositors in one process (for example, via separate [`MirRunner`](../../../miral/runner.cpp) instances) therefore have separate Wayland dispatch threads. While dispatching, touch Wayland objects only on their own `wl_event_loop` thread; marshal work from non-Wayland threads via that loop's [`WaylandExecutor::spawn()`](../wayland_executor.cpp). Exception: connector construction/teardown (wayland-connector-lifecycle.md§3).
 
 ## §2 - Shared queue ownership
 
