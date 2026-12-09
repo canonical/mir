@@ -79,37 +79,37 @@ After it completes, verify:
 
 ### Merge the release branch into `main`
 
-After Finalize Release, leave `release/X.Y` at `vX.Y.Z`.
-Do not use GitHub's **Update branch** button or web conflict editor on the release pull request.
-Both add commits to `release/X.Y`, moving it off the tag and breaking automatic promotion.
-
-Add the pull request for `release/X.Y` to the GitHub merge queue.
-
-If the pull request has conflicts, enable the merge driver. Merge the tag on a new branch from `main`:
+The release PR always conflicts with `main` in `debian/changelog`, `rpm/mir.spec` and `doc/sphinx/release-notes/index.md`,
+because both branches add entries at the top of these files.
+The repository's merge driver (`tools/merge_release_entries.py`, registered in `.gitattributes`) resolves these conflicts,
+but GitHub doesn't run custom merge drivers, and `main` only accepts changes through the merge queue.
+Merge the release tag into a new branch from `main` locally, then land that branch through the merge queue:
 
 ```sh
-git config --local include.path ../.gitconfig &&
-git fetch --tags origin &&
-git switch -c merge-vX.Y.Z origin/main &&
+git config --local include.path ../.gitconfig  # enable the merge driver
+git fetch --tags origin
+git switch --create merge-vX.Y.Z origin/main
 git merge --no-ff vX.Y.Z
 ```
 
-1. Resolve any remaining conflicts.
-1. Finish the merge.
-1. Push the recovery branch.
-1. Open a pull request.
+1. Resolve any conflicts the merge driver leaves, and commit the merge.
+1. Push `merge-vX.Y.Z` and open a pull request into `main`.
 1. Add the pull request to the merge queue.
+   GitHub marks the release PR as merged once its commits reach `main`.
 
-Automatic PPA promotion requires the push to `main` to change `debian/changelog`,
-which triggers PPA Upload merges.
-The resulting `main` tip must also have `vX.Y.Z` as a direct parent other than its first parent.
-A recovery branch puts the tag further back in the history, so it does not meet this requirement.
+Don't resolve the conflicts on `release/X.Y` instead, including with GitHub's **Update branch** button or web conflict editor.
+That merges `main` into `release/X.Y`, which puts the next series' development changes on the branch used for `X.Y.Z` patch releases,
+and every push to `release/X.Y` uploads a new build to `ppa:mir-team/rc`.
 
-If automatic promotion does not happen, copy the release packages and their binaries
-from `ppa:mir-team/rc` to `ppa:mir-team/release` for each target Ubuntu series.
+After the merge, promote the release packages manually.
+Automatic promotion looks for the release tag on a direct parent of the merge commit on `main`.
+Here the direct parent is the tip of `merge-vX.Y.Z`, not the tagged release commit.
 
-After the merge, make sure that the final notes appear on Read the Docs.
-Make sure that each target Ubuntu series has the release packages in `ppa:mir-team/release`.
+1. On the [`ppa:mir-team/rc` copy packages page](https://launchpad.net/~mir-team/+archive/ubuntu/rc/+copy-packages),
+   select the final `X.Y.Z` packages for each target Ubuntu series.
+1. Choose `ppa:mir-team/release` as the destination, keep the same Ubuntu series, and select **Copy existing binaries**.
+1. Verify that the release packages are published in `ppa:mir-team/release` for each target series
+   and that the final release notes appear on Read the Docs.
 
 ### Back out a release
 
