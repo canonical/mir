@@ -75,6 +75,7 @@ public:
     /// the Mir event, but the final Wayland event may be sent to a subsurface.
     void event(std::shared_ptr<MirPointerEvent const> const& event, WlSurface& root_surface);
     void leave(std::optional<std::shared_ptr<MirPointerEvent const>> const& event);
+    void end_drag();
 
     struct Cursor;
 
