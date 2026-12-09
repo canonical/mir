@@ -617,7 +617,7 @@ TEST_F(AtomicKMSCursorTest, failed_content_commit_keeps_pending_cursor_for_modes
     properties.merge(cursor_properties());
     EXPECT_CALL(mock_drm, drmModeAtomicCommit(
         _, mtd::AtomicRequestWith(Eq(properties)), DRM_MODE_ATOMIC_ALLOW_MODESET));
-    EXPECT_TRUE(output_under_test->set_crtc(framebuffer));
+    EXPECT_TRUE(output_under_test->set_crtc(*framebuffer));
 }
 
 TEST_F(AtomicKMSCursorTest, clearing_retains_visible_framebuffer_until_successful_commit)
