@@ -17,7 +17,8 @@
 #include "gmock/gmock.h"
 #include <glib.h>
 #include <miral/systemd_integration.h>
-#include <miral/test_server.h>
+#include <miral/test_display_server.h>
+#include <mir/server.h>
 #include <mir/test/spin_wait.h>
 #include <mir_test_framework/temporary_environment_value.h>
 
@@ -167,13 +168,9 @@ private:
     std::vector<std::string> environment_;
 };
 
-struct SystemdIntegration : miral::TestServer
+struct SystemdIntegration : Test
 {
-    SystemdIntegration() : test_bus{g_test_dbus_new(G_TEST_DBUS_NONE), &g_object_unref}
-
-    {
-        start_server_in_setup = false;
-    }
+    SystemdIntegration() : test_bus{g_test_dbus_new(G_TEST_DBUS_NONE), &g_object_unref} {}
 
     void SetUp() override
     {
@@ -183,12 +180,16 @@ struct SystemdIntegration : miral::TestServer
             g_test_dbus_up(test_bus.get());
         }
         sysd = std::make_unique<FakeSystemd>(g_test_dbus_get_bus_address(test_bus.get()));
-        TestServer::SetUp();
+        Test::SetUp();
     }
 
     void TearDown() override
     {
-        TestServer::TearDown();
+        Test::TearDown();
+        if (server)
+        {
+            server->stop_server();
+        }
         sysd.reset();
         {
             // GTestDBus clobbers XDG_RUNTIME_DIR, so preserve it
@@ -199,14 +200,31 @@ struct SystemdIntegration : miral::TestServer
 
     std::unique_ptr<GTestDBus, decltype(&g_object_unref)> test_bus;
     std::unique_ptr<FakeSystemd> sysd;
+    std::unique_ptr<miral::TestDisplayServer> server;
 };
 }
 
-TEST_F(SystemdIntegration, environment_published)
+TEST_F(SystemdIntegration, environment_not_published_without_command_line_option)
 {
+    server = std::make_unique<miral::TestDisplayServer>();
     miral::SystemdIntegration integration;
-    add_server_init(integration);
-    start_server();
+    server->add_server_init(integration);
+    server->start_server();
+
+    std::this_thread::sleep_for(100ms);
+    auto const env = sysd->environment();
+    EXPECT_THAT(env, IsEmpty());
+}
+
+TEST_F(SystemdIntegration, environment_published_with_command_line_option)
+{
+    int const argc = 2;
+    static char const* argv[argc] = {"argv0", "--systemd=1"};
+    server = std::make_unique<miral::TestDisplayServer>(argc, argv);
+
+    miral::SystemdIntegration integration;
+    server->add_server_init(integration);
+    server->start_server();
 
     // TODO: If we had a fake of the sd_notify server side,
     // it'd make sense to wait on that instead.

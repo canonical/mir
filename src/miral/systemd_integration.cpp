@@ -37,7 +37,7 @@ void miral::SystemdIntegration::operator()(mir::Server& server) const
     server.add_init_callback(
         [&]
         {
-            if (server.get_options()->is_set(option))
+            if (server.get_options()->get<bool>(option))
             {
                 server.the_main_loop()->enqueue(this, [this, &server] { notify_started(server); });
             }
