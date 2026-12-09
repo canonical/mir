@@ -18,11 +18,6 @@ perform this in a dedicated private repository before merging into `main` and ma
 
 ### Start a release candidate
 
-Before you run Start Release, make sure that the series page and index entry exist.
-The previous release's Start Release run on `main` should have created both.
-If either is missing, stop and fix it on `main` through a pull request before running Start Release.
-Start Release creates the next minor series page, so do not create that page by hand.
-
 Run the [Start Release](https://github.com/canonical/mir/actions/workflows/start-release.yml) workflow from GitHub Actions:
 
 - `version` (required): the target release version (for example, `2.26.1`)
@@ -30,6 +25,11 @@ Run the [Start Release](https://github.com/canonical/mir/actions/workflows/start
 
 This workflow prepares the release candidate across git, packaging and GitHub.
 If the new release is started from `main` without a custom `sha`, the next development release will also be bootstrapped on `main`.
+
+Each minor series has one release notes page, `doc/sphinx/release-notes/X.Y.md`, listed in `doc/sphinx/release-notes/index.md`.
+Start Release marks the `X.Y` page and its index entry as a release candidate, and fails if either is missing.
+When it bootstraps the next development release, it also creates the page and index entry for that series on `main`,
+so the page for a release already exists by the time you start it. Do not create these pages by hand.
 
 After it completes, verify:
 
