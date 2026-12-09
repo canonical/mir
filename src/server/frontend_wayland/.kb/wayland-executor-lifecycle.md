@@ -22,7 +22,7 @@ IMPORTANT: Read the `.kb/agents.md` file.
 
 - [`State`](../wayland_executor.cpp) holds the work queue, `shared_ptr`-shared between [`WaylandExecutor`](../wayland_executor.h) and `EventLoopDestroyedHandler`; `wl_event_source` stores raw `State*`.
 - [`enqueue()`](../wayland_executor.cpp) checks `State::on_wayland_thread` first (runs inline if `true`), else double-checked locking on atomic `ExecutionState` (`Running`/`TerminationRequested`/`Stopped`) rejects off-thread work once not `Running`.
-- Because there is only one `WaylandExecutor` (and one Wayland thread) per process, `State::on_wayland_thread` is a `static thread_local` flag rather than per-loop state; `enqueue_termination()` and `drain()` clear it on their executing thread.
+- `State::on_wayland_thread` is a `static thread_local` flag that marks the current thread as a Wayland thread without identifying which event loop it dispatches. `enqueue_termination()` and `drain()` clear it on the calling thread.
 - `State` ctor queues an initial item setting `on_wayland_thread = true`; `WaylandExecutor` ctor writes `eventfd` because `State` ctor cannot notify the loop.
 - [`WaylandExecutor::spawn()`](../wayland_executor.cpp) writes `1` to `notify_fd` (`EFD_SEMAPHORE`) unconditionally after `enqueue()`, even on inline execution or post-termination drop. `State::on_notify()` reads one semaphore unit (`eventfd_read`) per wakeup while draining all of `workqueue`, leaving surplus counts that cause benign empty wakeups.
 - `State::on_notify()` catches all exceptions (`catch (...)`) from queued items and logs at `critical`; inline `spawn()` on the Wayland thread propagates exceptions to the caller (skipping `eventfd_write`).
