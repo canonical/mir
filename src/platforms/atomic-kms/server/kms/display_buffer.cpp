@@ -210,6 +210,11 @@ auto promotable_plane(
     return find_legal_overlay_plane(capabilities, format_modifier);
 }
 
+auto has_explicit_modifier(uint64_t modifier) -> bool
+{
+    return modifier != DRM_FORMAT_MOD_INVALID;
+}
+
 auto is_overlay_eligible(mg::Renderable const& renderable, mga::CrtcPlaneCapabilities const& capabilities) -> bool
 {
     if (!is_directly_scannable(renderable))
@@ -225,9 +230,9 @@ auto is_overlay_eligible(mg::Renderable const& renderable, mga::CrtcPlaneCapabil
         return false;
     }
 
-    auto const modifier = dmabuf->modifier();
-    return modifier && *modifier != DRM_FORMAT_MOD_INVALID &&
-        promotable_plane(capabilities, mga::FormatModifier{dmabuf->format(), *modifier}, dmabuf->layout()) &&
+    auto const modifier = dmabuf->modifier().value_or(DRM_FORMAT_MOD_INVALID);
+    return has_explicit_modifier(modifier) &&
+        promotable_plane(capabilities, mga::FormatModifier{dmabuf->format(), modifier}, dmabuf->layout()) &&
         renderable.src_bounds() == geom::RectangleD{{0, 0}, dmabuf->size()} &&
         renderable.screen_position().size == dmabuf->size();
 }
@@ -327,7 +332,7 @@ auto select_direct_candidate(
     {
         auto const& candidate_bounds = transformed_bounds[candidate_index];
         if (!candidate_bounds || candidate_bounds->size.width.as_int() <= 0 ||
-            candidate_bounds->size.height.as_int() <= 0 || !sink_area.contains(*candidate_bounds))
+            candidate_bounds->size.height.as_int() <= 0 || !sink_area.overlaps(*candidate_bounds))
             continue;
 
         auto const& renderable = renderables[candidate_index];
@@ -727,6 +732,15 @@ auto mga::DmaBufDisplayAllocator::framebuffer_for(std::shared_ptr<DMABufBuffer> 
 
     buffer->on_consumed();
 
+    auto const modifier = buffer->modifier().value_or(DRM_FORMAT_MOD_INVALID);
+    if (has_explicit_modifier(modifier))
+    {
+        return std::make_unique<DirectScanoutFramebuffer>(
+            std::move(fb_id),
+            buffer->size(),
+            mga::FormatModifier{buffer->format(), modifier},
+            buffer->layout());
+    }
     return std::make_unique<AtomicKmsFbHandle>(fb_id, buffer->size());
 }
 

@@ -26,6 +26,7 @@
 #include <mir/graphics/texture.h>
 #include <mir/graphics/transformation.h>
 #include <mir/test/doubles/mock_buffer.h>
+#include <mir/test/doubles/mock_dmabuf_buffer.h>
 #include <mir/test/doubles/mock_drm.h>
 #include <mir/test/doubles/mock_gbm.h>
 #include <mir/test/doubles/mock_renderable.h>
@@ -55,6 +56,9 @@ namespace geom = mir::geometry;
 namespace mt = mir::test;
 namespace mtd = mir::test::doubles;
 
+using mir::test::doubles::MockDMABufBuffer;
+using mir::test::doubles::StubDMABufBuffer;
+
 using namespace testing;
 
 namespace
@@ -62,6 +66,16 @@ namespace
 geom::Size const output_size{56, 78};
 geom::Rectangle const display_area{{12, 34}, output_size};
 uint64_t const supported_modifier{DRM_FORMAT_MOD_LINEAR};
+
+auto make_stub_dmabuf(geom::Size size, std::optional<uint64_t> modifier = supported_modifier)
+    -> std::shared_ptr<StubDMABufBuffer>
+{
+    return std::make_shared<StubDMABufBuffer>(
+        size,
+        mg::DRMFormat{DRM_FORMAT_NV12},
+        modifier,
+        mg::gl::Texture::Layout::GL);
+}
 uint64_t const other_modifier{0x0100000000000002ULL};
 
 mga::PlaneId const legal_overlay_id{50};
@@ -107,23 +121,6 @@ auto shared_capabilities(mga::CrtcPlaneCapabilities capabilities)
 {
     return std::make_shared<mga::CrtcPlaneCapabilities const>(std::move(capabilities));
 }
-
-struct StubDMABufBuffer : mg::DMABufBuffer
-{
-    explicit StubDMABufBuffer(geom::Size size) : size_{size} {}
-
-    auto format() const -> mg::DRMFormat override { return format_; }
-    auto modifier() const -> std::optional<uint64_t> override { return modifier_; }
-    auto planes() const -> std::vector<PlaneDescriptor> const& override { return planes_; }
-    auto layout() const -> mg::gl::Texture::Layout override { return layout_; }
-    auto size() const -> geom::Size override { return size_; }
-
-    mg::DRMFormat format_{DRM_FORMAT_NV12};
-    std::optional<uint64_t> modifier_{supported_modifier};
-    std::vector<PlaneDescriptor> planes_;
-    mg::gl::Texture::Layout layout_{mg::gl::Texture::Layout::GL};
-    geom::Size size_;
-};
 
 class StubSurfaceHasFreeBuffersQuirk : public mga::GbmQuirks::SurfaceHasFreeBuffersQuirk
 {
@@ -189,16 +186,14 @@ protected:
         ON_CALL(*renderable, buffer())
             .WillByDefault(Return(buffer));
         ON_CALL(*renderable, src_bounds())
-            .WillByDefault(Return(geom::RectangleD{{0, 0}, dmabuf->size_}));
+            .WillByDefault(Return(geom::RectangleD{{0, 0}, dmabuf->size()}));
         return renderable;
     }
 
     auto make_candidate(geom::Rectangle const& screen_position) const
         -> std::shared_ptr<NiceMock<mtd::MockRenderable>>
     {
-        return make_candidate(
-            std::make_shared<StubDMABufBuffer>(screen_position.size),
-            screen_position);
+        return make_candidate(make_stub_dmabuf(screen_position.size), screen_position);
     }
 
     auto make_plain_renderable(geom::Rectangle const& screen_position) const
@@ -272,11 +267,17 @@ protected:
             .WillByDefault(DoAll(SetArgPointee<8>(client_fb_id), Return(0)));
     }
 
-    auto make_buffer() -> std::shared_ptr<StubDMABufBuffer>
+    auto make_buffer(
+        std::optional<uint64_t> modifier = supported_modifier,
+        mg::gl::Texture::Layout layout = mg::gl::Texture::Layout::GL)
+        -> std::shared_ptr<NiceMock<MockDMABufBuffer>>
     {
-        auto buffer = std::make_shared<StubDMABufBuffer>(client_size);
-        buffer->planes_.push_back({mir::Fd{}, client_size.width.as_uint32_t(), 0});
-        return buffer;
+        return std::make_shared<NiceMock<MockDMABufBuffer>>(
+            client_size,
+            mg::DRMFormat{DRM_FORMAT_NV12},
+            modifier,
+            layout,
+            std::vector<mg::DMABufBuffer::PlaneDescriptor>{{mir::Fd{}, client_size.width.as_uint32_t(), 0}});
     }
 
     NiceMock<mtd::MockDRM> drm;
@@ -522,11 +523,10 @@ TEST_F(AtomicDisplaySinkTest, overlay_must_be_a_single_fullscreen_element)
 
 TEST_P(AtomicPlanRejection, plan_presentation_rejects_ineligible_candidate)
 {
-    auto dmabuf = std::make_shared<StubDMABufBuffer>(output_size);
-    auto candidate = make_candidate(dmabuf, display_area);
     auto const& param = GetParam();
-    dmabuf->modifier_ = param.modifier;
-    dmabuf->format_ = mg::DRMFormat{param.format};
+    auto const dmabuf = std::make_shared<StubDMABufBuffer>(
+        output_size, mg::DRMFormat{param.format}, param.modifier, param.layout);
+    auto candidate = make_candidate(dmabuf, display_area);
     ON_CALL(*candidate, alpha()).WillByDefault(Return(param.alpha));
     ON_CALL(*candidate, screen_position()).WillByDefault(Return(param.destination));
     ON_CALL(*candidate, transformation()).WillByDefault(Return(param.transformation));
@@ -534,7 +534,6 @@ TEST_P(AtomicPlanRejection, plan_presentation_rejects_ineligible_candidate)
     ON_CALL(*candidate, mirror_mode()).WillByDefault(Return(param.mirror));
     ON_CALL(*candidate, clip_area()).WillByDefault(Return(param.clip));
     ON_CALL(*candidate, src_bounds()).WillByDefault(Return(param.source));
-    dmabuf->layout_ = param.layout;
     auto capabilities = legal_capabilities();
     capabilities.overlays.front().formats.push_back({DRM_FORMAT_NV12, DRM_FORMAT_MOD_INVALID});
     ON_CALL(*output, plane_capabilities())
@@ -551,8 +550,8 @@ INSTANTIATE_TEST_SUITE_P(
         RejectionCase{.name = "wrong_format", .format = DRM_FORMAT_XRGB8888},
         RejectionCase{.name = "translucent", .alpha = 0.5f},
         RejectionCase{.name = "scaled_destination", .destination = {display_area.top_left, output_size / 2}},
-        RejectionCase{.name = "extends_beyond_output",
-                      .destination = {display_area.top_left + geom::DeltaX{1}, output_size}},
+        RejectionCase{.name = "outside_output",
+                      .destination = {display_area.top_left + geom::DeltaX{output_size.width.as_int()}, output_size}},
         RejectionCase{.name = "transformed_surface", .transformation = glm::mat4{2.0f}},
         RejectionCase{.name = "invalid_modifier", .modifier = DRM_FORMAT_MOD_INVALID},
         RejectionCase{.name = "orientation", .orientation = mir_orientation_left},
@@ -568,9 +567,7 @@ INSTANTIATE_TEST_SUITE_P(
 
 TEST_F(AtomicDisplaySinkTest, shaped_opaque_format_candidate_is_promoted)
 {
-    auto dmabuf = std::make_shared<StubDMABufBuffer>(output_size);
-    dmabuf->format_ = mg::DRMFormat{DRM_FORMAT_NV12};
-    auto candidate = make_candidate(dmabuf, display_area);
+    auto candidate = make_candidate(display_area);
     ON_CALL(*candidate, alpha()).WillByDefault(Return(1.0f));
     ON_CALL(*candidate, shaped()).WillByDefault(Return(true));
 
@@ -653,9 +650,9 @@ TEST_P(AtomicPlanScene, selects_largest_unobstructed_candidate)
     mg::RenderableList renderables;
     for (auto const& element : param.elements)
     {
-        auto dmabuf = std::make_shared<StubDMABufBuffer>(element.area.size);
-        dmabuf->modifier_ = element.modifier;
-        auto renderable = element.dmabuf ? make_candidate(dmabuf, element.area) : make_plain_renderable(element.area);
+        auto renderable = element.dmabuf
+            ? make_candidate(make_stub_dmabuf(element.area.size, element.modifier), element.area)
+            : make_plain_renderable(element.area);
         ON_CALL(*renderable, transformation()).WillByDefault(Return(element.transformation));
         ON_CALL(*renderable, orientation()).WillByDefault(Return(element.orientation));
         renderables.push_back(std::move(renderable));
@@ -700,7 +697,8 @@ INSTANTIATE_TEST_SUITE_P(
         SceneCase{"tilted_above_blocks", {{{{12, 34}, {30, 30}}, true},
             {{{50, 34}, {10, 10}}, false,
              glm::rotate(glm::mat4{1}, 0.5f, glm::vec3{1.0f, 0.0f, 0.0f})}}, std::nullopt},
-        SceneCase{"disjoint_plain_ui", {{{{12, 34}, {30, 30}}, true}, {{{50, 34}, {20, 20}}}}, 0}),
+        SceneCase{"disjoint_plain_ui", {{{{12, 34}, {30, 30}}, true}, {{{50, 34}, {20, 20}}}}, 0},
+        SceneCase{"partly_outside_sink", {{{display_area.top_left + geom::DeltaX{1}, output_size}, true}}, 0}),
     [](TestParamInfo<SceneCase> const& info) { return std::string{info.param.name}; });
 
 TEST_P(AtomicMixedProposal, overlay_queues_mixed_state_when_accepted)
@@ -999,3 +997,50 @@ TEST_F(BypassProhibitedAtomicDisplaySinkTest, no_presentation_plan)
     auto candidate = make_candidate(display_area);
     EXPECT_FALSE(sink->plan_presentation({candidate}));
 }
+
+TEST_F(DmaBufImportTest, explicit_modifier_is_imported_as_a_direct_scanout_framebuffer)
+{
+    auto const buffer = make_buffer(supported_modifier, mg::gl::Texture::Layout::TopRowFirst);
+    EXPECT_CALL(*buffer, on_consumed()).Times(1);
+
+    auto const framebuffer = allocator.framebuffer_for(buffer);
+
+    auto const* const direct_fb = dynamic_cast<mga::DirectScanoutFramebuffer*>(framebuffer.get());
+    ASSERT_THAT(direct_fb, NotNull());
+    EXPECT_THAT(direct_fb->format_modifier(), Eq(mga::FormatModifier{DRM_FORMAT_NV12, supported_modifier}));
+    EXPECT_THAT(direct_fb->layout(), Eq(mg::gl::Texture::Layout::TopRowFirst));
+}
+
+struct NonExplicitModifierCase
+{
+    std::string_view name;
+    std::optional<uint64_t> modifier;
+};
+
+class NonExplicitModifierDmaBufImportTest :
+    public DmaBufImportTest,
+    public testing::WithParamInterface<NonExplicitModifierCase>
+{
+};
+
+TEST_P(NonExplicitModifierDmaBufImportTest, non_explicit_modifier_is_imported_as_plain_framebuffer_and_consumed)
+{
+    auto const buffer = make_buffer(GetParam().modifier);
+    EXPECT_CALL(*buffer, on_consumed()).Times(1);
+
+    auto const framebuffer = allocator.framebuffer_for(buffer);
+
+    ASSERT_THAT(framebuffer, NotNull());
+    EXPECT_THAT(dynamic_cast<mga::DirectScanoutFramebuffer*>(framebuffer.get()), IsNull());
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    NonExplicitModifiers,
+    NonExplicitModifierDmaBufImportTest,
+    Values(
+        NonExplicitModifierCase{.name = "implicit_modifier", .modifier = std::nullopt},
+        NonExplicitModifierCase{.name = "invalid_modifier", .modifier = DRM_FORMAT_MOD_INVALID}),
+    [](TestParamInfo<NonExplicitModifierCase> const& info)
+    {
+        return std::string{info.param.name};
+    });
