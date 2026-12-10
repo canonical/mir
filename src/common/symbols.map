@@ -369,8 +369,6 @@ global:
     mir::input::Keymap::?Keymap*;
     mir::input::Keymap::Keymap*;
     mir::input::ParameterKeymap::ParameterKeymap*;
-    mir::input::ParameterKeymap::default_layout*;
-    mir::input::ParameterKeymap::default_model*;
     mir::input::ParameterKeymap::make_unique_xkb_keymap*;
     mir::input::ParameterKeymap::matches*;
     mir::input::ParameterKeymap::model*;
@@ -424,7 +422,6 @@ global:
     mir::time::SteadyClock::min_wait_until*;
     mir::time::SteadyClock::now*;
     mir::time::clock_gettime_checked*;
-    mir::time::is_steady_specialisation??::is_steady*;
     non-virtual?thunk?to?MirCloseWindowEvent::clone*;
     non-virtual?thunk?to?MirEvent::?MirEvent*;
     non-virtual?thunk?to?MirInputDeviceStateEvent::clone*;

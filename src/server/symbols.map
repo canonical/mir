@@ -452,7 +452,6 @@ global:
     mir::input::Validator::validate_and_dispatch*;
     mir::input::VirtualInputDevice::VirtualInputDevice*;
     mir::input::VirtualInputDevice::if_started_then*;
-    mir::input::default_cursor_size*;
     mir::input::input_platform_from_graphics_module*;
     mir::input::probe_input_platforms*;
     mir::input::receiver::XKBMapperRegistrar::XKBMapperRegistrar*;

@@ -274,6 +274,27 @@ def has_virtual_base_class(node: clang.cindex.Cursor):
     return result
 
 
+def is_inline_variable(node: clang.cindex.Cursor) -> bool:
+    """
+    Returns True if the variable is an inline definition.
+
+    Static data members declared ``constexpr`` (and ``inline`` variables) are
+    implicitly inline and are not emitted as exported symbols unless odr-used.
+    Namespace-scope ``const``/``constexpr`` definitions have internal linkage.
+    Declarations (``extern``, or ``static`` without an initializer) may still be
+    defined in a .cpp file and exported, so they are not skipped.
+    """
+    return (
+        node.kind == clang.cindex.CursorKind.VAR_DECL
+        and node.is_definition()
+        and node.storage_class != clang.cindex.StorageClass.EXTERN
+        and (
+            node.storage_class == clang.cindex.StorageClass.STATIC
+            or node.type.is_const_qualified()
+        )
+    )
+
+
 def is_function_inline(node: clang.cindex.Cursor):
     # This method assumes that the node is a FUNCTION_DECL.
     # Use libclang's dedicated query rather than node.is_definition(): the
@@ -346,7 +367,10 @@ def traverse_ast(
                 and not is_function_inline(node)
             )
             or node.kind == clang.cindex.CursorKind.CXX_METHOD
-            or node.kind == clang.cindex.CursorKind.VAR_DECL
+            or (
+                node.kind == clang.cindex.CursorKind.VAR_DECL
+                and not is_inline_variable(node)
+            )
             or node.kind == clang.cindex.CursorKind.CONSTRUCTOR
             or node.kind == clang.cindex.CursorKind.DESTRUCTOR
             or node.kind == clang.cindex.CursorKind.CONVERSION_FUNCTION
