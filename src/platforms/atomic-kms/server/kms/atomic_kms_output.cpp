@@ -39,6 +39,7 @@
 #include <vector>
 
 #include <boost/throw_exception.hpp>
+#include <stdexcept>
 #include <system_error>
 #include <xf86drm.h>
 #include <xf86drmMode.h>
@@ -120,6 +121,32 @@ void add_overlay_disable_properties(
         mgk::ObjectProperties plane_props{drm_fd, id, DRM_MODE_OBJECT_PLANE};
         update.add_property(plane_props, "FB_ID", 0);
         update.add_property(plane_props, "CRTC_ID", 0);
+    }
+}
+
+void update_current_overlays(
+    std::vector<mga::ClientPlaneAssignment>& current_overlays,
+    mgk::DRMModeConnectorUPtr const& connector,
+    std::span<mga::ClientPlaneAssignment const> next_overlays)
+{
+    auto const changed = !std::ranges::equal(
+        current_overlays, next_overlays, {}, &mga::ClientPlaneAssignment::plane, &mga::ClientPlaneAssignment::plane);
+    current_overlays.assign_range(next_overlays);
+    if (!changed)
+        return;
+
+    if (current_overlays.empty())
+    {
+        mir::log_debug(
+            "Output %s stopped promoting client content to overlay planes",
+            mgk::connector_name(connector).c_str());
+    }
+    else
+    {
+        mir::log_debug(
+            "Output %s promoting client content to overlay plane %u",
+            mgk::connector_name(connector).c_str(),
+            current_overlays.front().plane);
     }
 }
 
@@ -336,9 +363,14 @@ void mga::AtomicKMSOutput::reset()
                 cursor_state.lock()->visible_cursor.reset();
                 conf->crtc_props = nullptr;
                 conf->plane_props = nullptr;
+                conf->current_crtc = nullptr;
+                conf->current_plane = nullptr;
+                conf->plane_capabilities = nullptr;
+                conf->cursor_props.reset();
+                update_cursor_configuration(*conf);
             }
         }
-        else if (!conf->current_crtc)
+        else if (!conf->current_crtc || !conf->plane_capabilities)
         {
             try_retire_overlays(*conf);
         }
@@ -347,12 +379,6 @@ void mga::AtomicKMSOutput::reset()
     {
         MIR_FATAL_ERROR("{}", e.what());
     }
-
-    /* Discard previously current crtc */
-    conf->current_crtc = nullptr;
-    conf->cursor_props.reset();
-    update_cursor_configuration(*conf);
-    conf->plane_capabilities = nullptr;
 }
 
 geom::Size mga::AtomicKMSOutput::size() const
@@ -370,8 +396,18 @@ unsigned mga::AtomicKMSOutput::max_refresh_rate() const
     return current_mode.vrefresh;
 }
 
-void mga::AtomicKMSOutput::configure(geom::Displacement offset, size_t kms_mode_index)
+void mga::AtomicKMSOutput::configure(
+    geom::Displacement offset,
+    size_t kms_mode_index,
+    mgk::DRMModeCrtcUPtr crtc,
+    mgk::DRMModePlaneUPtr plane)
 {
+    if (!crtc || !plane)
+    {
+        MIR_FATAL_ERROR(
+            "AtomicKMSOutput::configure requires a non-null CRTC and plane");
+    }
+
     auto conf = configuration.lock();
     conf->fb_offset = offset;
     conf->mode_index = kms_mode_index;
@@ -379,14 +415,33 @@ void mga::AtomicKMSOutput::configure(geom::Displacement offset, size_t kms_mode_
         drm_fd_,
         &conf->connector->modes[conf->mode_index],
         sizeof(conf->connector->modes[conf->mode_index]));
-    ensure_crtc(*conf);
-    update_cursor_configuration(*conf);
+    conf->current_crtc = std::move(crtc);
+    conf->current_plane = std::move(plane);
+    conf->crtc_props = std::make_unique<mgk::ObjectProperties>(drm_fd_, conf->current_crtc);
+    conf->plane_props = std::make_unique<mgk::ObjectProperties>(drm_fd_, conf->current_plane);
+    update_plane_capabilities(*conf);
+    discover_cursor_plane(*conf);
+}
+void mga::AtomicKMSOutput::update_plane_capabilities(Configuration& conf)
+{
+    conf.plane_capabilities = nullptr;
+    auto const crtc_id = conf.current_crtc->crtc_id;
+    try
+    {
+        conf.plane_capabilities = std::make_shared<CrtcPlaneCapabilities const>(
+            discover_crtc_plane_capabilities(drm_fd_, crtc_id));
+    }
+    catch (std::runtime_error const& error)
+    {
+        mir::log_warning(
+            "Failed to discover plane capabilities for CRTC %u: %s", crtc_id, error.what());
+    }
 }
 
 bool mga::AtomicKMSOutput::set_crtc(FBHandle const& fb)
 {
     auto conf = configuration.lock();
-    if (!ensure_crtc(*conf))
+    if (!conf->current_crtc)
     {
         mir::log_error("Output %s has no associated CRTC to set a framebuffer on",
                        mgk::connector_name(conf->connector).c_str());
@@ -426,13 +481,15 @@ bool mga::AtomicKMSOutput::set_crtc(FBHandle const& fb)
     if (ret)
     {
         mir::log_error("Failed to set CRTC: %s (%i)", mir::errno_to_cstr(-ret), -ret);
-        conf->current_crtc = nullptr;
-        conf->plane_capabilities = nullptr;
         return false;
     }
 
     // We might have performed a modeset; update our view of the hardware state accordingly!
     conf->current_crtc = mgk::get_crtc(drm_fd_, conf->current_crtc->crtc_id);
+    if (!conf->plane_capabilities)
+    {
+        update_plane_capabilities(*conf);
+    }
 
     conf->using_saved_crtc = false;
     cursor_update_committed(*conf, cursor);
@@ -442,7 +499,7 @@ bool mga::AtomicKMSOutput::set_crtc(FBHandle const& fb)
 bool mga::AtomicKMSOutput::has_crtc_mismatch()
 {
     auto conf = configuration.lock();
-    if (!ensure_crtc(*conf))
+    if (!conf->current_crtc)
     {
         mir::log_error("Output %s has no associated CRTC to get ", mgk::connector_name(conf->connector).c_str());
         return true;
@@ -454,25 +511,8 @@ bool mga::AtomicKMSOutput::has_crtc_mismatch()
 void mga::AtomicKMSOutput::clear_crtc()
 {
     auto conf = configuration.lock();
-    bool ensured_crtc = false;
-    try
-    {
-        ensured_crtc = ensure_crtc(*conf);
-    }
-    catch (...)
-    {
-        /*
-         * In order to actually clear the output, we need to have a crtc
-         * connected to the output/connector so that we can disconnect
-         * it. An unconfigured output has nothing displaying; a previously
-         * configured one retains its failure state and overlays below.
-         */
-        conf->plane_capabilities = nullptr;
-    }
-
-    /* An output without a usable CRTC has nothing to disable. A failed page flip or set_crtc may
-     * still have left overlays programmed, so retire those first. */
-    if (!ensured_crtc)
+    /* A failed page flip or set_crtc may have left overlays programmed even after losing the CRTC. */
+    if (!conf->current_crtc)
     {
         try_retire_overlays(*conf);
         return;
@@ -526,10 +566,28 @@ void mga::AtomicKMSOutput::clear_crtc()
     update_cursor_configuration(*conf);
 }
 
+std::optional<uint32_t> mga::AtomicKMSOutput::current_crtc_id() const
+{
+    auto conf = configuration.lock();
+    return conf->current_crtc ? std::optional(conf->current_crtc->crtc_id) : std::nullopt;
+}
+
+std::optional<uint32_t> mga::AtomicKMSOutput::current_plane_id() const
+{
+    auto conf = configuration.lock();
+    return conf->current_plane ? std::optional(conf->current_plane->plane_id) : std::nullopt;
+}
+
+size_t mga::AtomicKMSOutput::current_mode_index() const
+{
+    auto conf = configuration.lock();
+    return conf->mode_index;
+}
+
 bool mga::AtomicKMSOutput::page_flip(PresentationState const& state)
 {
     auto conf = configuration.lock();
-    if (!ensure_crtc(*conf))
+    if (!conf->current_crtc)
     {
         mir::log_error("Output %s has no associated CRTC to set a framebuffer on",
                        mgk::connector_name(conf->connector).c_str());
@@ -560,12 +618,11 @@ bool mga::AtomicKMSOutput::page_flip(PresentationState const& state)
     if (ret)
     {
         mir::log_error("Failed to schedule page flip: %s (%i)", mir::errno_to_cstr(-ret), -ret);
-        conf->current_crtc = nullptr;
-        conf->plane_capabilities = nullptr;
+
         return false;
     }
 
-    conf->current_overlays = std::ranges::to<std::vector>(state.client_planes());
+    update_current_overlays(conf->current_overlays, conf->connector, state.client_planes());
 
     conf->using_saved_crtc = false;
     cursor_update_committed(*conf, cursor);
@@ -613,7 +670,7 @@ auto mga::AtomicKMSOutput::try_add_plane_presentation_properties(
     Configuration const& conf,
     PresentationState const& state) const -> bool
 {
-    // Nullable when client planes are absent: ensure_crtc() may have failed to discover them.
+    // Nullable when plane capability discovery failed or an output has been reset.
     auto const* const caps = conf.plane_capabilities.get();
     if (!state.client_planes().empty() && !caps)
     {
@@ -690,7 +747,7 @@ auto mga::AtomicKMSOutput::commit_disabling_overlays(AtomicUpdate& update, Confi
     auto const result = update.commit(drm_fd_, DRM_MODE_ATOMIC_ALLOW_MODESET);
     if (result == 0)
     {
-        conf.current_overlays.clear();
+        update_current_overlays(conf.current_overlays, conf.connector, {});
     }
     return result;
 }
@@ -891,7 +948,7 @@ bool mga::AtomicKMSOutput::post_cursor()
             return true;
     }
     auto conf = configuration.lock();
-    if (!ensure_crtc(*conf))
+    if (!conf->current_crtc)
         return false;
     auto const cursor = snapshot_cursor();
     if (!cursor.cursor_dirty || !conf->cursor_props)
@@ -909,37 +966,9 @@ bool mga::AtomicKMSOutput::post_cursor()
     return true;
 }
 
-bool mga::AtomicKMSOutput::ensure_crtc(Configuration& to_update)
+void mga::AtomicKMSOutput::discover_cursor_plane(Configuration& conf)
 {
-    /* A hardware refresh may have found a CRTC without selecting its primary plane yet. */
-    if (to_update.current_crtc && to_update.current_plane)
-        return true;
-
-    /* If the output is not connected there is nothing to do */
-    if (to_update.connector->connection != DRM_MODE_CONNECTED)
-        return false;
-
-    // Update the connector as we may unexpectedly fail in find_crtc_and_index_for_connector()
-    // https://github.com/canonical/mir/issues/2661
-    auto connector = kms::get_connector(drm_fd_, to_update.connector->connector_id);
-
-    if (connector->connection != DRM_MODE_CONNECTED)
-    {
-        return false;
-    }
-
-    auto [crtc, plane] = mgk::find_crtc_with_primary_plane(drm_fd_, connector);
-    if (!crtc || !plane)
-    {
-        return false;
-    }
-
-    // Build every property object before publishing any of them, so a failure here leaves the
-    // configuration untouched and a successful return guarantees all five pointers are non-null.
-    auto connector_props = std::make_unique<mgk::ObjectProperties>(drm_fd_, connector);
-    auto crtc_props = std::make_unique<mgk::ObjectProperties>(drm_fd_, crtc);
-    auto plane_props = std::make_unique<mgk::ObjectProperties>(drm_fd_, plane);
-
+    auto const& crtc = conf.current_crtc;
     std::unique_ptr<mgk::ObjectProperties> cursor_props;
     {
         mgk::DRMModeResources resources{drm_fd_};
@@ -976,39 +1005,18 @@ bool mga::AtomicKMSOutput::ensure_crtc(Configuration& to_update)
         }
     }
 
-    auto const crtc_id = crtc->crtc_id;
-    std::shared_ptr<CrtcPlaneCapabilities const> plane_capabilities;
-    try
-    {
-        plane_capabilities = std::make_shared<CrtcPlaneCapabilities const>(
-            discover_crtc_plane_capabilities(drm_fd_, crtc_id));
-    }
-    catch (std::runtime_error const& error)
-    {
-        mir::log_warning(
-            "Failed to discover plane capabilities for CRTC %u: %s", crtc_id, error.what());
-    }
+    conf.cursor_props = std::move(cursor_props);
 
-    to_update.connector = std::move(connector);
-    to_update.current_crtc = std::move(crtc);
-    to_update.current_plane = std::move(plane);
-    to_update.connector_props = std::move(connector_props);
-    to_update.crtc_props = std::move(crtc_props);
-    to_update.plane_props = std::move(plane_props);
-    to_update.plane_capabilities = std::move(plane_capabilities);
-    to_update.cursor_props = std::move(cursor_props);
-
-    if (to_update.cursor_props && (*to_update.cursor_props)["FB_ID"] &&
-        (*to_update.cursor_props)["CRTC_ID"] == to_update.current_crtc->crtc_id)
+    if (conf.cursor_props && (*conf.cursor_props)["FB_ID"] &&
+        (*conf.cursor_props)["CRTC_ID"] == conf.current_crtc->crtc_id)
     {
         auto cursor = cursor_state.lock();
         cursor->cursor_dirty = true;
         ++cursor->generation;
     }
-    update_cursor_configuration(to_update);
-
-    return true;
+    update_cursor_configuration(conf);
 }
+
 
 void mga::AtomicKMSOutput::add_primary_properties(
     AtomicUpdate& update,
@@ -1029,7 +1037,6 @@ void mga::AtomicKMSOutput::add_primary_properties(
         conf.fb_offset,
         {{}, geom::Size{geom::Width{static_cast<int>(crtc_width)}, geom::Height{static_cast<int>(crtc_height)}}});
 }
-
 void mga::AtomicKMSOutput::restore_saved_crtc()
 {
     auto conf = configuration.lock();
@@ -1079,7 +1086,7 @@ void mga::AtomicKMSOutput::set_gamma(mg::GammaCurves const& gamma)
     }
 
     auto conf = configuration.lock();
-    if (!ensure_crtc(*conf))
+    if (!conf->current_crtc)
     {
         mir::log_warning("Output %s has no associated CRTC to set gamma on",
                          mgk::connector_name(conf->connector).c_str());
@@ -1117,39 +1124,7 @@ void mga::AtomicKMSOutput::set_gamma(mg::GammaCurves const& gamma)
 void mga::AtomicKMSOutput::refresh_hardware_state()
 {
     auto conf = configuration.lock();
-    conf->plane_capabilities = nullptr;
     conf->connector = kms::get_connector(drm_fd_, conf->connector->connector_id);
-
-    if (conf->current_crtc && (conf->connector->connection != DRM_MODE_CONNECTED))
-    {
-        AtomicUpdate update;
-        update.add_property(*conf->connector_props, "CRTC_ID", 0);
-        update.add_property(*conf->crtc_props, "ACTIVE", 0);
-        update.add_property(*conf->crtc_props, "MODE_ID", 0);
-        update.add_property(*conf->plane_props, "FB_ID", 0);
-        update.add_property(*conf->plane_props, "CRTC_ID", 0);
-        add_cursor_clear(update, *conf);
-
-        if (auto err = commit_disabling_overlays(update, *conf))
-        {
-            mir::log_warning("Failed to release resources for disconnected output: %s (%i)", mir::errno_to_cstr(-err), -err);
-            /* The output still owns its CRTC and planes, so keep that state. */
-            return;
-        }
-        else
-        {
-            cursor_state.lock()->visible_cursor.reset();
-            conf->connector_props = nullptr;
-            conf->crtc_props = nullptr;
-            conf->plane_props = nullptr;
-        }
-    }
-
-    conf->current_plane = nullptr;
-    conf->current_crtc = nullptr;
-    conf->cursor_props.reset();
-    update_cursor_configuration(*conf);
-    ensure_crtc(*conf);
 }
 
 namespace
