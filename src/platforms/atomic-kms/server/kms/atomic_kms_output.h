@@ -23,8 +23,9 @@
 #include <mir/fd.h>
 #include <mir/synchronised.h>
 
-#include <memory>
 #include <future>
+#include <memory>
+#include <optional>
 #include <vector>
 
 namespace mir
@@ -49,13 +50,20 @@ public:
     auto plane_capabilities() const -> std::shared_ptr<CrtcPlaneCapabilities const> override;
 
     void reset() override;
-    void configure(geometry::Displacement fb_offset, size_t kms_mode_index) override;
+    void configure(
+        geometry::Displacement fb_offset,
+        size_t kms_mode_index,
+        kms::DRMModeCrtcUPtr crtc,
+        kms::DRMModePlaneUPtr plane) override;
     geometry::Size size() const override;
     unsigned max_refresh_rate() const override;
 
     bool set_crtc(FBHandle const& fb) override;
     bool has_crtc_mismatch() override;
     void clear_crtc() override;
+    std::optional<uint32_t> current_crtc_id() const override;
+    std::optional<uint32_t> current_plane_id() const override;
+    size_t current_mode_index() const override;
     bool page_flip(PresentationState const& state) override;
     bool test_presentation(PresentationState const& state) override;
 
@@ -92,7 +100,7 @@ private:
         bool using_saved_crtc;
     };
 
-    bool ensure_crtc(Configuration& to_update);
+    void update_plane_capabilities(Configuration& conf);
     void add_primary_properties(AtomicUpdate& update, Configuration const& conf, FBHandle const& fb) const;
     auto try_add_plane_presentation_properties(
         AtomicUpdate& update, Configuration const& conf, PresentationState const& state) const -> bool;
