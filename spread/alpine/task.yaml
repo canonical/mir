@@ -24,6 +24,7 @@ execute: |
         grep \
         gtest-dev \
         libdisplay-info-dev \
+        elogind-dev \
         libepoxy-dev \
         libevdev-dev \
         libinput-dev \
