@@ -293,6 +293,9 @@ void miral::BasicWindowManager::remove_window(Application const& application, mi
 
     if (is_active_window)
     {
+        // Until refocus() selects a replacement there is no active window. Without this, active_window() reports
+        // the next MRU entry, which select_active_window() may return as if it had been given focus.
+        allow_active_window = false;
         refocus(application, parent, workspaces_containing_window);
     }
 }
@@ -302,7 +305,7 @@ void miral::BasicWindowManager::refocus(
     std::vector<std::shared_ptr<Workspace>> const& workspaces_containing_window)
 {
     // If there's a hint, try using that first
-    if (hint && try_refocus_to(hint))
+    if (hint && select_active_window(hint))
         return;
 
     // Try to activate to recently active window of any application in a shared workspace
@@ -320,7 +323,7 @@ void miral::BasicWindowManager::refocus(
                     {
                         if (ww == workspace)
                         {
-                            return !(new_focus = try_refocus_to(w));
+                            return !(new_focus = select_active_window(w));
                         }
                     }
                 }
@@ -342,7 +345,7 @@ void miral::BasicWindowManager::refocus(
             {
                 // select_active_window() calls set_focus_to() which updates mru_active_windows and changes window
                 auto const w = window;
-                return !(new_focus = try_refocus_to(w));
+                return !(new_focus = select_active_window(w));
             });
 
         if (new_focus) return;
@@ -1785,16 +1788,6 @@ auto miral::BasicWindowManager::surface_known(
     }
 }
 
-auto miral::BasicWindowManager::try_refocus_to(Window const& window) -> Window
-{
-    // A focus-disabled window can never become active. select_active_window() answers such a hint with
-    // the current active window, which during refocus can be a stale MRU entry that does not hold focus.
-    if (info_for(window).focus_mode() == mir_focus_mode_disabled)
-        return {};
-
-    return select_active_window(window);
-}
-
 auto miral::BasicWindowManager::can_activate_window_for_session(miral::Application const& session) -> bool
 {
     miral::Window new_focus;
@@ -1803,7 +1796,7 @@ auto miral::BasicWindowManager::can_activate_window_for_session(miral::Applicati
         {
             // select_active_window() calls set_focus_to() which updates mru_active_windows and changes window
             auto const w = window;
-            return w.application() != session || !(new_focus = try_refocus_to(w));
+            return w.application() != session || !(new_focus = select_active_window(w));
         });
 
     return new_focus;
@@ -1828,7 +1821,7 @@ auto miral::BasicWindowManager::can_activate_window_for_session_in_workspace(
                 for (auto const& ww : workspaces)
                 {
                     if (ww == workspace)
-                        return !(new_focus = try_refocus_to(w));
+                        return !(new_focus = select_active_window(w));
                 }
             }
 

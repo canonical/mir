@@ -274,8 +274,6 @@ private:
 
     auto surface_known(std::weak_ptr<mir::scene::Surface> const& surface, std::string const& action) -> bool;
 
-    /// As select_active_window(), except that a focus-disabled window is not selected and yields null
-    auto try_refocus_to(Window const& window) -> Window;
     auto can_activate_window_for_session(miral::Application const& session) -> bool;
     auto can_activate_window_for_session_in_workspace(
         miral::Application const& session,
