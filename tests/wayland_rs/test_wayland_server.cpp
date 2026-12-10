@@ -74,7 +74,7 @@ public:
     {
         if (!prepared_executor)
             prepare_executor(server);
-        
+
         auto executor_owned = std::move(prepared_executor);
         std::promise<void> finished;
         auto result = finished.get_future();
