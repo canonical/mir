@@ -71,13 +71,19 @@ struct MockFocusController : mir::shell::FocusController
 struct MockWindowManagerPolicy
     : miral::CanonicalWindowManagerPolicy
 {
-    using miral::CanonicalWindowManagerPolicy::CanonicalWindowManagerPolicy;
+    explicit MockWindowManagerPolicy(miral::WindowManagerTools const& tools)
+        : miral::CanonicalWindowManagerPolicy{tools}
+    {
+        ON_CALL(*this, advise_focus_gained).WillByDefault([this](miral::WindowInfo const& info)
+            { miral::CanonicalWindowManagerPolicy::advise_focus_gained(info); });
+    }
 
     bool handle_touch_event(MirTouchEvent const* /*event*/) { return false; }
     bool handle_pointer_event(MirPointerEvent const* /*event*/) { return false; }
     bool handle_keyboard_event(MirKeyboardEvent const* /*event*/) { return false; }
 
     MOCK_METHOD(void, advise_new_window, (miral::WindowInfo const& window_info), (override));
+    MOCK_METHOD(void, advise_focus_gained, (miral::WindowInfo const& window_info), (override));
     MOCK_METHOD(void, advise_move_to, (miral::WindowInfo const& window_info, mir::geometry::Point top_left), (override));
     MOCK_METHOD(void, advise_resize, (miral::WindowInfo const& window_info, mir::geometry::Size const& new_size), (override));
     MOCK_METHOD(void, advise_raise, (std::span<miral::Window const>), (override));
