@@ -44,6 +44,8 @@ We will run the test plan on the `miral-app` test compositor.
    ```
 
 1. Always run `miral-shell --version` before testing. If the version does not match the target release, stop.
+   This command does not distinguish builds that report the same version.
+   To check the exact package version, run `dpkg-query -W -f='${Version}\n' mir-demos` and compare it with the version in the release candidate PPA.
 
 1. Confirm that you can run `miral-app`
 
@@ -295,9 +297,10 @@ miral-app -kiosk # a typical kiosk
 
 For each of our downstream snaps, check that you have installed a build with the Mir version under test (typically from the `beta` channel). Then run the tests for that snap.
 
-E.g. for `mir-test-tools`:
+For `mir-test-tools`, replace `CHANNEL` with the channel that contains the Mir version under test (for example, `26/beta`):
 
 ```sh
-sudo snap install mir-test-tools --channel=beta
+sudo snap install mir-test-tools --channel=CHANNEL
+sudo snap refresh mir-test-tools --channel=CHANNEL
 /snap/mir-test-tools/current/bin/selftest
 ```
