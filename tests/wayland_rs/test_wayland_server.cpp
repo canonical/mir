@@ -38,6 +38,21 @@ using namespace std::chrono_literals;
 
 namespace
 {
+class RemovedClientCounter : public mrs::WaylandServerNotificationHandler
+{
+public:
+    explicit RemovedClientCounter(std::atomic<int>& removed) :
+        removed{removed}
+    {
+    }
+
+    void client_added(rust::Box<mrs::WaylandClient>) override {}
+    void client_removed(rust::Box<mrs::WaylandClientId>) override { ++removed; }
+
+private:
+    std::atomic<int>& removed;
+};
+
 /// A test fixture for exercising the `WaylandServer` lifecycle directly, in a
 /// private temporary XDG_RUNTIME_DIR.
 class WaylandServerTest : public Test
@@ -70,7 +85,10 @@ public:
 
     /// Run `server` on a new thread, until it is stopped (by `TearDown` if not
     /// before). Returns a future that becomes ready when `run` returns.
-    auto start(mrs::WaylandServer& server) -> std::future<void>
+    auto start(
+        mrs::WaylandServer& server,
+        std::unique_ptr<mrs::WaylandServerNotificationHandler> notification_handler =
+            std::make_unique<mrs::test::StubNotificationHandler>()) -> std::future<void>
     {
         if (!prepared_executor)
             prepare_executor(server);
@@ -80,9 +98,12 @@ public:
         auto result = finished.get_future();
         running.push_back(&server);
         threads.emplace_back(
-            [&server, executor = std::move(executor_owned), finished = std::move(finished)]() mutable
+            [&server,
+             notification_handler = std::move(notification_handler),
+             executor = std::move(executor_owned),
+             finished = std::move(finished)]() mutable
             {
-                server.run(nullptr, std::make_unique<mrs::test::StubNotificationHandler>(), std::move(executor));
+                server.run(nullptr, std::move(notification_handler), std::move(executor));
                 finished.set_value();
             });
         return result;
@@ -311,4 +332,22 @@ TEST_F(WaylandServerTest, running_and_stopping_a_server_does_not_leak_file_descr
         run_and_stop_server();
 
     EXPECT_THAT(open_fds(), Eq(fds_before));
+}
+
+TEST_F(WaylandServerTest, stopping_the_server_disconnects_remaining_clients)
+{
+    std::atomic<int> removed_clients{0};
+    auto& server = create_server();
+    server.bind_socket(socket_name);
+    auto const finished = start(server, std::make_unique<RemovedClientCounter>(removed_clients));
+    auto const display = wl_display_connect(socket_name);
+    ASSERT_THAT(display, NotNull());
+    ASSERT_THAT(wl_display_roundtrip(display), Ge(0));
+
+    server.stop();
+    ASSERT_THAT(finished.wait_for(5s), Eq(std::future_status::ready));
+
+    EXPECT_THAT(removed_clients.load(), Eq(1));
+    EXPECT_THAT(wl_display_roundtrip(display), Eq(-1));
+    wl_display_disconnect(display);
 }
