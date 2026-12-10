@@ -21,7 +21,10 @@
 
 #include <wayland-client.h>
 
+#include <atomic>
+#include <chrono>
 #include <filesystem>
+#include <future>
 #include <memory>
 #include <optional>
 #include <string>
@@ -31,6 +34,7 @@
 namespace mrs = mir::wayland_rs;
 
 using namespace testing;
+using namespace std::chrono_literals;
 
 namespace
 {
@@ -64,18 +68,42 @@ public:
         return **servers.back();
     }
 
-    /// Run `server` on a new thread, until it is stopped in `TearDown`.
-    void start(mrs::WaylandServer& server)
+    /// Run `server` on a new thread, until it is stopped (by `TearDown` if not
+    /// before). Returns a future that becomes ready when `run` returns.
+    auto start(mrs::WaylandServer& server) -> std::future<void>
     {
+        if (!prepared_executor)
+            prepare_executor(server);
+
+        auto executor_owned = std::move(prepared_executor);
+        std::promise<void> finished;
+        auto result = finished.get_future();
         running.push_back(&server);
         threads.emplace_back(
-            [&server]
+            [&server, executor = std::move(executor_owned), finished = std::move(finished)]() mutable
             {
-                server.run(
-                    nullptr,
-                    std::make_unique<mrs::test::StubNotificationHandler>(),
-                    std::make_unique<mrs::WaylandExecutor>(server));
+                server.run(nullptr, std::make_unique<mrs::test::StubNotificationHandler>(), std::move(executor));
+                finished.set_value();
             });
+        return result;
+    }
+
+    /// Create the executor that the next `start(server)` runs with, so that
+    /// work can be queued before `run` is entered.
+    auto prepare_executor(mrs::WaylandServer& server) -> mir::Executor&
+    {
+        prepared_executor = std::make_unique<mrs::WaylandExecutor>(server);
+        executor = prepared_executor.get();
+        return *executor;
+    }
+
+    /// Spawn work on the executor of the most recently started server,
+    /// returning a future that becomes ready once it has run.
+    auto spawn_work() -> std::future<void>
+    {
+        auto ran = std::make_shared<std::promise<void>>();
+        executor->spawn([ran] { ran->set_value(); });
+        return ran->get_future();
     }
 
     auto socket_path(std::string const& name) const -> std::filesystem::path
@@ -88,6 +116,8 @@ public:
     std::vector<std::unique_ptr<rust::Box<mrs::WaylandServer>>> servers;
     std::vector<mrs::WaylandServer*> running;
     std::vector<std::thread> threads;
+    std::unique_ptr<mrs::WaylandExecutor> prepared_executor;
+    mir::Executor* executor{nullptr};
 };
 
 auto const socket_name = "mir-wayland-rs-test-socket";
@@ -147,4 +177,103 @@ TEST_F(WaylandServerTest, bind_socket_auto_skips_sockets_in_use)
     auto const second = std::string{create_server().bind_socket_auto()};
 
     EXPECT_THAT(second, Ne(first));
+}
+
+TEST_F(WaylandServerTest, stop_before_run_makes_run_return_without_dispatching)
+{
+    auto& server = create_server();
+    server.bind_socket_auto();
+    auto const work_ran = std::make_shared<std::atomic<bool>>(false);
+    prepare_executor(server).spawn([work_ran] { *work_ran = true; });
+    server.stop();
+
+    auto const finished = start(server);
+
+    ASSERT_THAT(finished.wait_for(5s), Eq(std::future_status::ready));
+    EXPECT_FALSE(*work_ran);
+}
+
+TEST_F(WaylandServerTest, pause_defers_work_until_resume)
+{
+    auto& server = create_server();
+    server.bind_socket_auto();
+    start(server);
+    ASSERT_THAT(spawn_work().wait_for(5s), Eq(std::future_status::ready));
+
+    server.pause();
+    auto const work = spawn_work();
+
+    EXPECT_THAT(work.wait_for(100ms), Eq(std::future_status::timeout));
+
+    server.resume();
+
+    EXPECT_THAT(work.wait_for(5s), Eq(std::future_status::ready));
+}
+
+TEST_F(WaylandServerTest, resume_releases_a_pause_waiting_on_a_busy_loop)
+{
+    auto& server = create_server();
+    server.bind_socket_auto();
+    start(server);
+    auto const entered = std::make_shared<std::promise<void>>();
+    auto const release = std::make_shared<std::promise<void>>();
+    executor->spawn(
+        [entered, released = release->get_future().share()]
+        {
+            entered->set_value();
+            released.wait();
+        });
+    EXPECT_THAT(entered->get_future().wait_for(5s), Eq(std::future_status::ready));
+
+    auto const paused = std::async(std::launch::async, [&] { server.pause(); });
+    // Let pause() start waiting before resume(). The test passes either way,
+    // but this ordering is the one that used to strand pause().
+    std::this_thread::sleep_for(100ms);
+    server.resume();
+    release->set_value();
+
+    EXPECT_THAT(paused.wait_for(5s), Eq(std::future_status::ready));
+    server.stop(); // Releases a stranded pause() so that a failure can't hang the test
+}
+
+TEST_F(WaylandServerTest, stop_while_paused_makes_run_return)
+{
+    auto& server = create_server();
+    server.bind_socket_auto();
+    auto const finished = start(server);
+    ASSERT_THAT(spawn_work().wait_for(5s), Eq(std::future_status::ready));
+    server.pause();
+
+    server.stop();
+
+    EXPECT_THAT(finished.wait_for(5s), Eq(std::future_status::ready));
+}
+
+TEST_F(WaylandServerTest, pause_returns_once_run_has_returned)
+{
+    auto& server = create_server();
+    server.bind_socket_auto();
+    auto const finished = start(server);
+    server.stop();
+    ASSERT_THAT(finished.wait_for(5s), Eq(std::future_status::ready));
+
+    auto const paused = std::async(std::launch::async, [&] { server.pause(); });
+
+    EXPECT_THAT(paused.wait_for(5s), Eq(std::future_status::ready));
+}
+
+TEST_F(WaylandServerTest, client_connection_survives_pause_and_resume)
+{
+    auto& server = create_server();
+    server.bind_socket(socket_name);
+    start(server);
+    auto const display = wl_display_connect(socket_name);
+    ASSERT_THAT(display, NotNull());
+    ASSERT_THAT(wl_display_roundtrip(display), Ge(0));
+
+    server.pause();
+    server.resume();
+
+    EXPECT_THAT(wl_display_roundtrip(display), Ge(0));
+    wl_display_disconnect(display);
 }

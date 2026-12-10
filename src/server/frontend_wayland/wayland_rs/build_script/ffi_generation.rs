@@ -55,6 +55,8 @@ pub fn generate_ffi(protocols: &[WaylandProtocol], builders: &[CppBuilder]) -> T
                 fn bind_socket_auto(self: &WaylandServer) -> Result<String>;
                 fn run(self: &WaylandServer, factory: UniquePtr<GlobalFactory>, notification_handler: UniquePtr<WaylandServerNotificationHandler>, work_callback: UniquePtr<WorkCallback>) -> Result<()>;
                 fn stop(self: &WaylandServer);
+                fn pause(self: &WaylandServer);
+                fn resume(self: &WaylandServer);
                 fn drain_queue(self: &WaylandServer) -> bool;
                 fn register_fd_ready_listener(self: &WaylandServer, fd: i32, callback: UniquePtr<FdReadyCallback>);
                 fn insert_client(self: &WaylandServer, fd: i32);
