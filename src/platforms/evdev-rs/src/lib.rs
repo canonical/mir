@@ -339,6 +339,9 @@ mod ffi_bridge {
         /// Release a pending device (drop the future before activated() fires).
         pub fn release_pending_device(self: &PlatformBridge, devnum: u64);
 
+        /// Release all active and pending devices.
+        pub fn release_all_devices(self: &PlatformBridge);
+
         /// Check whether a device is already pending or active.
         pub fn has_device(self: &PlatformBridge, devnum: u64) -> bool;
 
