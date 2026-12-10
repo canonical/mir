@@ -18,6 +18,7 @@ snap:
 
 spread:
   - '.github/workflows/spread.yml'
+  - '.github/actions/package-proxy/**'
   - 'spread.yaml'
   - 'spread/**'
 
@@ -29,6 +30,9 @@ symbols:
 
 tics:
   - '.github/workflows/tics.yml'
+  - '.github/actions/package-proxy/**'
+  - 'spread/spread-envoy.yaml'
+  - 'spread/spread-envoy.compose.yaml'
 
 tools:
   - 'tools/**'

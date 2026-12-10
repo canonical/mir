@@ -7,12 +7,15 @@ on:
     paths-ignore:
     - ".github/**"
     - "!.github/workflows/tics.yml"
+    - "!.github/actions/package-proxy/**"
     - "*.md"
     - "COPYING.*"
     - "doc/**"
     - "snap/**"
     - "spread.yaml"
     - "spread/**"
+    - "!spread/spread-envoy.yaml"
+    - "!spread/spread-envoy.compose.yaml"
   pull_request:
   merge_group:
     types: [checks_requested]
@@ -84,11 +87,15 @@ jobs:
         fetch-depth: 0
         persist-credentials: false
 
+    - name: Set up the package proxy
+      uses: ./.github/actions/package-proxy
+
     - name: Install dependencies
       run: |
         sudo --preserve-env apt-add-repository --yes ppa:mir-team/dev
         sudo --preserve-env apt-get install --yes --no-install-recommends \
           cargo \
+          ccache \
           clang \
           dmz-cursor-theme \
           flake8 \
@@ -118,7 +125,6 @@ jobs:
     - name: Set up CCache
       id: setup-ccache
       run: |
-        sudo apt-get --yes install ccache
         mkdir --parents "${CCACHE_DIR}"
 
         # Find the merge base to avoid populating the cache with short lived cache entries
