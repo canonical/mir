@@ -313,6 +313,27 @@ def is_function_inline(node: clang.cindex.Cursor):
     return bool(clang.cindex.conf.lib.clang_Cursor_isFunctionInlined(node))
 
 
+def _template_argument_spelling(node: clang.cindex.Cursor, index: int) -> str:
+    """
+    Returns the spelling of the template argument at ``index``.
+
+    ``Type.get_template_argument_type()`` only works for type arguments. For a
+    non-type argument (e.g. ``CLOCK_MONOTONIC``) it returns an invalid type with
+    an empty spelling, which would render as ``<>`` and never match the real
+    demangled name. Render integral arguments by value instead.
+    """
+    try:
+        kind = node.get_template_argument_kind(index)
+    except ValueError:
+        # Newer libclang versions report argument kinds (template, pack, ...)
+        # that the Python bindings do not know about. Fall back to the type.
+        return node.type.get_template_argument_type(index).spelling
+
+    if kind == clang.cindex.TemplateArgumentKind.INTEGRAL:
+        return str(node.get_template_argument_value(index))
+    return node.type.get_template_argument_type(index).spelling
+
+
 def get_namespace_str(node: clang.cindex.Cursor) -> list[str]:
     if node.kind == clang.cindex.CursorKind.TRANSLATION_UNIT:
         return []
@@ -325,8 +346,7 @@ def get_namespace_str(node: clang.cindex.Cursor) -> list[str]:
     )
     if n_template_args != -1:
         template_types = [
-            node.type.get_template_argument_type(i).spelling
-            for i in range(n_template_args)
+            _template_argument_spelling(node, i) for i in range(n_template_args)
         ]
         spelling += "<" + ",".join(template_types) + ">"
     if is_operator(node):

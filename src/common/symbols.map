@@ -538,7 +538,9 @@ global:
     typeinfo?for?mir::time::Clock;
     typeinfo?for?mir::time::PosixTimestamp;
     typeinfo?for?mir::time::SteadyClock;
-    typeinfo?for?mir::time::is_steady_specialisation??;
+    typeinfo?for?mir::time::is_steady_specialisation?1?;
+    typeinfo?for?mir::time::is_steady_specialisation?4?;
+    typeinfo?for?mir::time::is_steady_specialisation?6?;
     typeinfo?for?std::formatter?MirEventType*char?;
     typeinfo?for?std::formatter?MirInputEventType*char?;
     vtable?for?MirCloseWindowEvent;
