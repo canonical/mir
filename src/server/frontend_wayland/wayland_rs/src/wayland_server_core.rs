@@ -40,6 +40,7 @@ type PendingFdListener = (RawFd, Box<dyn FdReadyListener>);
 /// The wayland server.
 pub struct WaylandServer {
     stop_signal: Mutex<Option<Ping>>,
+    listener: Mutex<Option<ListeningSocket>>,
     work_signal: Mutex<Option<Ping>>,
     fd_listener_signal: Mutex<Option<Ping>>,
     pending_fd_listeners: Mutex<Vec<PendingFdListener>>,
@@ -55,6 +56,7 @@ impl WaylandServer {
     pub fn new() -> Self {
         WaylandServer {
             stop_signal: Mutex::new(None),
+            listener: Mutex::new(None),
             work_signal: Mutex::new(None),
             fd_listener_signal: Mutex::new(None),
             client_signal: Mutex::new(None),
@@ -105,19 +107,66 @@ impl WaylandServer {
         Ok(Box::new(OutputGlobal { id, handle }))
     }
 
+    /// Bind the listening socket `socket` (e.g. "wayland-0") in
+    /// `$XDG_RUNTIME_DIR`.
+    pub fn bind_socket(&self, socket: &str) -> Result<(), Box<dyn error::Error>> {
+        let listener = ListeningSocket::bind(socket)
+            .map_err(|e| format!("Failed to bind Wayland socket \"{}\": {}", socket, e))?;
+        self.set_listener(listener);
+        Ok(())
+    }
+
+    /// Bind the first free listening socket `wayland-0` … `wayland-32` in
+    /// `$XDG_RUNTIME_DIR`, returning its name.
+    ///
+    /// A name is considered free if its lock file can be taken, so stale
+    /// sockets left by dead servers are reused.
+    pub fn bind_socket_auto(&self) -> Result<String, Box<dyn error::Error>> {
+        let listener = ListeningSocket::bind_auto("wayland", 0..=32)
+            .map_err(|e| format!("Failed to bind a Wayland socket: {}", e))?;
+        let name = listener
+            .socket_name()
+            .ok_or("Bound Wayland socket has no name")?
+            .to_string_lossy()
+            .into_owned();
+        self.set_listener(listener);
+        Ok(name)
+    }
+
+    fn set_listener(&self, listener: ListeningSocket) {
+        *self
+            .listener
+            .lock()
+            .expect("No recovery from lock poisoning") = Some(listener);
+    }
+
     /// Run the wayland server.
     ///
     /// This function will block the current thread.
     ///
-    /// # Arguments
-    /// * `socket` - The name of the socket to bind to (e.g. "wayland-0").
+    /// Clients are accepted on the socket bound by [WaylandServer::bind_socket]
+    /// or [WaylandServer::bind_socket_auto].
+    ///
+    /// # Preconditions
+    /// A socket must have been bound with [WaylandServer::bind_socket] or
+    /// [WaylandServer::bind_socket_auto] before each call. `run` takes ownership
+    /// of the bound socket, so it must be bound again before a subsequent `run`.
+    ///
+    /// # Errors
+    /// Returns an error, without starting the server, if no socket is bound.
     pub fn run(
         &self,
-        socket: &str,
         factory: UniquePtr<GlobalFactory>,
         notification_handler: UniquePtr<WaylandServerNotificationHandler>,
         work_callback: UniquePtr<WorkCallback>,
     ) -> Result<(), Box<dyn error::Error>> {
+        let listener = self
+            .listener
+            .lock()
+            .expect("No recovery from lock poisoning")
+            .take()
+            .ok_or("WaylandServer::run called without a bound socket; call bind_socket or bind_socket_auto first")?;
+
         let display = Display::<ServerState>::new()?;
         let mut event_loop: EventLoop<'_, ServerState> = EventLoop::try_new()?;
         let loop_handle = event_loop.handle();
@@ -152,7 +201,6 @@ impl WaylandServer {
         let _clear_display_handle = ClearDisplayHandleOnDrop(self);
 
         // First, add the listener to the event loop.
-        let listener = ListeningSocket::bind(socket)?;
         let listener_disconnect_tx = disconnect_tx.clone();
         loop_handle.insert_source(
             Generic::new(listener, Interest::READ, Mode::Level),

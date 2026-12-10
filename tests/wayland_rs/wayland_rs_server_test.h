@@ -84,6 +84,7 @@ public:
 
         // A socket name unique to this process so parallel test runs do not collide.
         socket = "mir-wayland-rs-test-" + std::to_string(::getpid());
+        (*server)->bind_socket(socket);
 
         server_thread = std::thread{
             [this,
@@ -91,7 +92,6 @@ public:
              handler = std::move(executor_owned)]() mutable
             {
                 (*server)->run(
-                    socket,
                     nullptr,
                     std::move(notification_handler),
                     std::move(handler));
