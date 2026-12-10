@@ -169,7 +169,10 @@ jobs:
       if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
       uses: actions/cache@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
       with: &ccache_with
-        key: ccache-${{ matrix.spread-task }}
+        key: ccache-${{ matrix.spread-task }}-${{ github.ref }}
+        # Restore the most recent entry for the task
+        restore-keys: |
+          ccache-${{ matrix.spread-task }}-
         path: ${{ env.CCACHE_DIR }}
 
     - name: Restore CCache
