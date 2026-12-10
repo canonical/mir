@@ -223,6 +223,8 @@ void mf::WlPointer::leave(std::optional<std::shared_ptr<MirPointerEvent const>> 
     needs_frame = true;
     surface_under_cursor = {};
     destroy_listener_id = {};
+    // Invalidate set_cursor after leave; the enter serial is no longer valid (#5464).
+    enter_serial = std::nullopt;
 }
 
 void mf::WlPointer::buttons(std::shared_ptr<MirPointerEvent const> const& event)
@@ -333,12 +335,14 @@ void mf::WlPointer::enter_or_motion(std::shared_ptr<MirPointerEvent const> const
         leave(event); // If we're currently on a surface, leave it
         enter_serial = client->next_serial(event);
         cursor->apply_to(target_surface);
-        buttons(event);
+        // Enter before button events so clients never see wl_pointer.button
+        // while no surface is entered, and with a serial older than enter (#5464).
         send_enter_event(
             enter_serial.value(),
             target_surface->raw_resource(),
             position_on_target.x.as_value(),
             position_on_target.y.as_value());
+        buttons(event);
         current_position = position_on_target;
         needs_frame = true;
         destroy_listener_id = target_surface->add_destroy_listener([this]()
