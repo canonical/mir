@@ -17,7 +17,6 @@
 #include "wayland_wrapper.h"
 
 #include "wl_seat.h"
-#include "wl_seat_listener_list.h"
 
 #include "wayland_utils.h"
 #include "wl_surface.h"
@@ -42,12 +41,58 @@
 #include <mir/events/keyboard_event.h>
 
 #include <mutex>
+#include <algorithm>
 
 namespace mf = mir::frontend;
 namespace mi = mir::input;
 namespace ms = mir::scene;
 namespace mw = mir::wayland;
 namespace mev = mir::events;
+
+template<class T>
+class mf::WlSeat::ListenerList
+{
+public:
+    ListenerList() = default;
+
+    ListenerList(ListenerList&&) = delete;
+    ListenerList(ListenerList const&) = delete;
+    ListenerList& operator=(ListenerList const&) = delete;
+
+    void register_listener(mw::Client* client, T* listener)
+    {
+        listeners[client].push_back(listener);
+    }
+
+    void unregister_listener(mw::Client* client, T const* listener)
+    {
+        auto const entry = listeners.find(client);
+        if (entry == listeners.end())
+            return;
+
+        auto& client_listeners = entry->second;
+        client_listeners.erase(
+            std::remove(
+                client_listeners.begin(),
+                client_listeners.end(),
+                listener),
+            client_listeners.end());
+        if (client_listeners.empty())
+            listeners.erase(entry);
+    }
+
+    void for_each(mw::Client* client, std::function<void(T*)> func) const
+    {
+        if (auto const entry = listeners.find(client); entry != listeners.end())
+        {
+            for (auto listener : entry->second)
+                func(listener);
+        }
+    }
+
+private:
+    std::unordered_map<void*, std::vector<T*>> listeners;
+};
 
 class mf::WlSeat::ConfigObserver : public mi::InputDeviceObserver
 {
@@ -239,10 +284,10 @@ mf::WlSeat::WlSeat(
                 })},
         keyboard_observer_registrar{keyboard_observer_registrar},
         keyboard_observer{std::make_shared<KeyboardObserver>(*this, surface_registry, input_trigger_registry, keyboard_state_tracker)},
-        focus_listeners{std::make_shared<WlSeatListenerList<FocusListener>>()},
-        pointer_listeners{std::make_shared<WlSeatListenerList<PointerEventDispatcher>>()},
-        keyboard_listeners{std::make_shared<WlSeatListenerList<WlKeyboard>>()},
-        touch_listeners{std::make_shared<WlSeatListenerList<WlTouch>>()},
+        focus_listeners{std::make_shared<ListenerList<FocusListener>>()},
+        pointer_listeners{std::make_shared<ListenerList<PointerEventDispatcher>>()},
+        keyboard_listeners{std::make_shared<ListenerList<WlKeyboard>>()},
+        touch_listeners{std::make_shared<ListenerList<WlTouch>>()},
         clock{clock},
         input_hub{input_hub},
         seat{seat},

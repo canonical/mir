@@ -57,8 +57,6 @@ class KeyboardHelper;
 class SurfaceRegistry;
 class InputTriggerRegistry;
 class KeyboardStateTracker;
-template<class T>
-class WlSeatListenerList;
 
 class PointerEventDispatcher
 {
@@ -130,6 +128,9 @@ private:
     wayland::Weak<WlSurface> focused_surface;
     wayland::DestroyListenerId focused_surface_destroy_listener_id{};
 
+    template<class T>
+    class ListenerList;
+
     class ConfigObserver;
     class Instance;
     class KeyboardObserver;
@@ -140,10 +141,10 @@ private:
     std::shared_ptr<KeyboardObserver> const keyboard_observer;
 
     // listener list are shared pointers so devices can keep them around long enough to remove themselves
-    std::shared_ptr<WlSeatListenerList<FocusListener>> const focus_listeners;
-    std::shared_ptr<WlSeatListenerList<PointerEventDispatcher>> const pointer_listeners;
-    std::shared_ptr<WlSeatListenerList<WlKeyboard>> const keyboard_listeners;
-    std::shared_ptr<WlSeatListenerList<WlTouch>> const touch_listeners;
+    std::shared_ptr<ListenerList<FocusListener>> const focus_listeners;
+    std::shared_ptr<ListenerList<PointerEventDispatcher>> const pointer_listeners;
+    std::shared_ptr<ListenerList<WlKeyboard>> const keyboard_listeners;
+    std::shared_ptr<ListenerList<WlTouch>> const touch_listeners;
 
     std::shared_ptr<time::Clock> const clock;
     std::shared_ptr<input::InputDeviceHub> const input_hub;
