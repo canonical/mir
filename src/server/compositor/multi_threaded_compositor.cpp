@@ -225,7 +225,7 @@ public:
 
                             // If this compositor did not latch all the most recent buffers, schedule another pass
                             if (content_status == mc::ContentStatus::HasPendingContent)
-                                wakeup.raise();
+                                schedule_compositing();
                         }
                     }
 
