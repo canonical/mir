@@ -122,7 +122,7 @@ impl WaylandServer {
     /// A name is considered free if its lock file can be taken, so stale
     /// sockets left by dead servers are reused.
     pub fn bind_socket_auto(&self) -> Result<String, Box<dyn error::Error>> {
-        let listener = ListeningSocket::bind_auto("wayland", 0..33)
+        let listener = ListeningSocket::bind_auto("wayland", 0..=32)
             .map_err(|e| format!("Failed to bind a Wayland socket: {}", e))?;
         let name = listener
             .socket_name()
@@ -145,13 +145,28 @@ impl WaylandServer {
     /// This function will block the current thread.
     ///
     /// Clients are accepted on the socket bound by [WaylandServer::bind_socket]
-    /// or [WaylandServer::bind_socket_auto], if any.
+    /// or [WaylandServer::bind_socket_auto].
+    ///
+    /// # Preconditions
+    /// A socket must have been bound with [WaylandServer::bind_socket] or
+    /// [WaylandServer::bind_socket_auto] before each call. `run` takes ownership
+    /// of the bound socket, so it must be bound again before a subsequent `run`.
+    ///
+    /// # Errors
+    /// Returns an error, without starting the server, if no socket is bound.
     pub fn run(
         &self,
         factory: UniquePtr<GlobalFactory>,
         notification_handler: UniquePtr<WaylandServerNotificationHandler>,
         work_callback: UniquePtr<WorkCallback>,
     ) -> Result<(), Box<dyn error::Error>> {
+        let listener = self
+            .listener
+            .lock()
+            .expect("No recovery from lock poisoning")
+            .take()
+            .ok_or("WaylandServer::run called without a bound socket; call bind_socket or bind_socket_auto first")?;
+
         let display = Display::<ServerState>::new()?;
         let mut event_loop: EventLoop<'_, ServerState> = EventLoop::try_new()?;
         let loop_handle = event_loop.handle();
@@ -185,26 +200,19 @@ impl WaylandServer {
         }
         let _clear_display_handle = ClearDisplayHandleOnDrop(self);
 
-        // First, add the listener (if one was bound) to the event loop.
-        let listener = self
-            .listener
-            .lock()
-            .expect("No recovery from lock poisoning")
-            .take();
-        if let Some(listener) = listener {
-            let listener_disconnect_tx = disconnect_tx.clone();
-            loop_handle.insert_source(
-                Generic::new(listener, Interest::READ, Mode::Level),
-                move |_, listener, state: &mut ServerState| {
-                    if let Ok(Some(stream)) = listener.accept() {
-                        // Insert the client into the display. This registers the
-                        // client's socket with the Display's internal backend.
-                        WaylandServer::insert_stream_client(state, &listener_disconnect_tx, stream);
-                    }
-                    Ok(PostAction::Continue)
-                },
-            )?;
-        }
+        // First, add the listener to the event loop.
+        let listener_disconnect_tx = disconnect_tx.clone();
+        loop_handle.insert_source(
+            Generic::new(listener, Interest::READ, Mode::Level),
+            move |_, listener, state: &mut ServerState| {
+                if let Ok(Some(stream)) = listener.accept() {
+                    // Insert the client into the display. This registers the
+                    // client's socket with the Display's internal backend.
+                    WaylandServer::insert_stream_client(state, &listener_disconnect_tx, stream);
+                }
+                Ok(PostAction::Continue)
+            },
+        )?;
 
         loop_handle.insert_source(
             Generic::new(display, Interest::READ, Mode::Level),

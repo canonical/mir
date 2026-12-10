@@ -114,6 +114,18 @@ TEST_F(WaylandServerTest, client_connecting_before_run_is_served_once_running)
     wl_display_disconnect(display);
 }
 
+TEST_F(WaylandServerTest, run_throws_if_no_socket_is_bound)
+{
+    auto& server = create_server();
+
+    EXPECT_THROW(
+        server.run(
+            nullptr,
+            std::make_unique<mrs::test::StubNotificationHandler>(),
+            std::make_unique<mrs::WaylandExecutor>(server)),
+        rust::Error);
+}
+
 TEST_F(WaylandServerTest, bind_socket_throws_if_the_socket_is_in_use)
 {
     create_server().bind_socket(socket_name);
