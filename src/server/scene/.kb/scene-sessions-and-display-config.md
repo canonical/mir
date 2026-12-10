@@ -50,4 +50,4 @@ IMPORTANT: Read the `.kb/agents.md` file.
 
 - [`SurfaceChangeNotification`](../surface_change_notification.cpp) overrides only a subset of surface callbacks to trigger a scene change: content resize, move, hide, alpha, transform, reception mode, and rename. `frame_posted` reports damage instead.
 - `frame_posted` translates surface-local damage to global coordinates using `top_left`, guarded by `mutex` and updated in `moved_to`.
-- [`SceneChangeNotification`](../scene_change_notification.cpp) wraps each surface's notifier with a `was_visible` latch, so a hide (visible to hidden) still triggers a scene change.
+- [`SceneChangeNotification`](../scene_change_notification.cpp) wraps each surface's notifier with a `was_visible` latch, so a hide (visible to hidden) still triggers a scene change. The latch starts false and is primed only by `SurfaceChangeNotification`'s scene-change callbacks, not by registration, `frame_posted()`, or scene-level callbacks. A surface that is already visible at registration, or becomes visible via `frame_posted()`, and is hidden before any scene-change callback therefore emits no scene change.
