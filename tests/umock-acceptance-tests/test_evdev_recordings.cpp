@@ -28,6 +28,7 @@
 #include <mir/input/input_device.h>
 #include <mir/input/input_device_info.h>
 #include <mir/input/pointer_settings.h>
+#include <mir/input/touchpad_settings.h>
 #include <mir/test/event_matchers.h>
 
 #include <dlfcn.h>
@@ -344,17 +345,253 @@ TEST_P(EvdevRecordings, devices_report_their_capabilities)
 
 TEST_P(EvdevRecordings, touchpad_reports_touchpad_capability)
 {
-    if (GetParam() == "input-evdev-rs")
-    {
-        GTEST_SKIP() << "evdev-rs does not yet support touchpads";
-    }
-
     auto const device = start_with(touchpad);
     ASSERT_THAT(device, NotNull());
 
     auto const capabilities = device->get_device_info().capabilities;
     EXPECT_TRUE(contains(capabilities, mi::DeviceCapability::touchpad));
     EXPECT_TRUE(contains(capabilities, mi::DeviceCapability::pointer));
+    EXPECT_FALSE(contains(capabilities, mi::DeviceCapability::touchscreen));
+}
+
+TEST_P(EvdevRecordings, only_touchpads_have_touchpad_settings)
+{
+    platform->add_device(trackpoint);
+    platform->add_device(touchpad);
+    platform->start();
+
+    auto const devices = platform->wait_for_devices(2);
+    ASSERT_THAT(devices, SizeIs(2));
+    platform->run_on_input_thread(
+        [&]
+        {
+            for (auto const& device : devices)
+            {
+                auto const info = device->get_device_info();
+                SCOPED_TRACE(info.name);
+                EXPECT_THAT(
+                    device->get_touchpad_settings().has_value(),
+                    Eq(contains(info.capabilities, mi::DeviceCapability::touchpad)));
+            }
+        });
+}
+
+TEST_P(EvdevRecordings, touchpad_reports_libinput_default_settings)
+{
+    auto const device = start_with(touchpad);
+    ASSERT_THAT(device, NotNull());
+
+    platform->run_on_input_thread(
+        [&]
+        {
+            auto const settings = device->get_touchpad_settings();
+            ASSERT_TRUE(settings.has_value());
+            EXPECT_THAT(settings->click_mode, Eq(mir_touchpad_click_mode_area_to_click));
+            EXPECT_THAT(settings->scroll_mode, Eq(mir_touchpad_scroll_mode_two_finger_scroll));
+            EXPECT_FALSE(settings->tap_to_click);
+            EXPECT_FALSE(settings->disable_with_mouse);
+        });
+}
+
+TEST_P(EvdevRecordings, touchpad_settings_are_applied)
+{
+    auto const device = start_with(touchpad);
+    ASSERT_THAT(device, NotNull());
+
+    platform->run_on_input_thread(
+        [&]
+        {
+            mi::TouchpadSettings requested;
+            requested.click_mode = mir_touchpad_click_mode_finger_count;
+            requested.scroll_mode = mir_touchpad_scroll_mode_edge_scroll;
+            requested.tap_to_click = true;
+            requested.disable_while_typing = false;
+            requested.disable_with_mouse = true;
+            requested.middle_mouse_button_emulation = false;
+            device->apply_settings(requested);
+
+            auto const settings = device->get_touchpad_settings();
+            ASSERT_TRUE(settings.has_value());
+            EXPECT_THAT(settings->click_mode, Eq(requested.click_mode));
+            EXPECT_THAT(settings->scroll_mode, Eq(requested.scroll_mode));
+            EXPECT_THAT(settings->tap_to_click, Eq(requested.tap_to_click));
+            EXPECT_THAT(settings->disable_while_typing, Eq(requested.disable_while_typing));
+            EXPECT_THAT(settings->disable_with_mouse, Eq(requested.disable_with_mouse));
+            EXPECT_THAT(settings->middle_mouse_button_emulation, Eq(requested.middle_mouse_button_emulation));
+        });
+}
+
+TEST_P(EvdevRecordings, unsupported_touchpad_modes_fall_back_to_the_defaults)
+{
+    auto const device = start_with(touchpad);
+    ASSERT_THAT(device, NotNull());
+
+    platform->run_on_input_thread(
+        [&]
+        {
+            mi::TouchpadSettings requested;
+            requested.click_mode = mir_touchpad_click_mode_finger_count;
+            requested.scroll_mode = mir_touchpad_scroll_mode_edge_scroll;
+            device->apply_settings(requested);
+
+            // This touchpad has no buttons for button-down scrolling, and libinput has no circular scrolling
+            requested.scroll_mode = mir_touchpad_scroll_mode_button_down_scroll;
+            device->apply_settings(requested);
+            EXPECT_THAT(device->get_touchpad_settings()->scroll_mode, Eq(mir_touchpad_scroll_mode_two_finger_scroll));
+
+            requested.scroll_mode = mir_touchpad_scroll_mode_edge_scroll;
+            device->apply_settings(requested);
+            requested.scroll_mode = mir_touchpad_scroll_mode_circular_scroll;
+            device->apply_settings(requested);
+            EXPECT_THAT(device->get_touchpad_settings()->scroll_mode, Eq(mir_touchpad_scroll_mode_two_finger_scroll));
+        });
+}
+
+TEST_P(EvdevRecordings, touchpad_motion_is_in_the_recorded_direction)
+{
+    ASSERT_THAT(start_with(touchpad), NotNull());
+
+    platform->play("thinkpad-touchpad-motion");
+    platform->wait_for_events(
+        [](auto const& events) { return pointer_events(events, mir_pointer_action_motion).size() >= 5; });
+
+    auto const motion = pointer_events(platform->settled_events(), mir_pointer_action_motion);
+    ASSERT_THAT(motion, Not(IsEmpty()));
+    for (auto const* event : motion)
+    {
+        EXPECT_THAT(event->motion().dx.as_value(), Gt(0));
+        EXPECT_THAT(event->motion().dy.as_value(), Lt(0));
+        EXPECT_THAT(event->buttons(), Eq(0u));
+    }
+}
+
+TEST_P(EvdevRecordings, touchpad_two_finger_scroll_reports_finger_scroll)
+{
+    ASSERT_THAT(start_with(touchpad), NotNull());
+
+    platform->play("thinkpad-touchpad-two-finger-scroll");
+    platform->wait_for_events(
+        [](auto const& events)
+        {
+            auto const motion = pointer_events(events, mir_pointer_action_motion);
+            return std::ranges::any_of(motion, [](auto const* event) { return event->v_scroll().stop; });
+        });
+
+    auto const motion = pointer_events(platform->settled_events(), mir_pointer_action_motion);
+    EXPECT_TRUE(std::ranges::any_of(motion, [](auto const* event) { return event->v_scroll().stop; }));
+    ASSERT_THAT(motion, Not(IsEmpty()));
+    float total_v_scroll = 0;
+    for (auto const* event : motion)
+    {
+        EXPECT_THAT(event->axis_source(), Eq(mir_pointer_axis_source_finger));
+        EXPECT_THAT(event->h_scroll().precise.as_value(), FloatEq(0));
+        EXPECT_THAT(event->v_scroll().precise.as_value(), Ge(0));
+        total_v_scroll += event->v_scroll().precise.as_value();
+    }
+    EXPECT_THAT(total_v_scroll, Gt(0));
+}
+
+TEST_P(EvdevRecordings, scroll_scale_is_per_device)
+{
+    platform->add_device(trackpoint);
+    platform->add_device(touchpad);
+    platform->start();
+
+    auto const devices = platform->wait_for_devices(2);
+    ASSERT_THAT(devices, SizeIs(2));
+    auto const is_touchpad = [](auto const& device)
+        { return contains(device->get_device_info().capabilities, mi::DeviceCapability::touchpad); };
+    auto const touchpad_device = *std::ranges::find_if(devices, is_touchpad);
+    auto const trackpoint_device = *std::ranges::find_if_not(devices, is_touchpad);
+
+    platform->run_on_input_thread(
+        [&]
+        {
+            mi::PointerSettings touchpad_settings;
+            touchpad_settings.horizontal_scroll_scale = 2.0;
+            touchpad_settings.vertical_scroll_scale = 3.0;
+            touchpad_device->apply_settings(touchpad_settings);
+
+            mi::PointerSettings trackpoint_settings;
+            trackpoint_settings.horizontal_scroll_scale = -1.0;
+            trackpoint_settings.vertical_scroll_scale = 0.5;
+            trackpoint_device->apply_settings(trackpoint_settings);
+
+            auto const touchpad_readback = touchpad_device->get_pointer_settings();
+            auto const trackpoint_readback = trackpoint_device->get_pointer_settings();
+            ASSERT_TRUE(touchpad_readback.has_value());
+            ASSERT_TRUE(trackpoint_readback.has_value());
+            EXPECT_THAT(touchpad_readback->horizontal_scroll_scale, DoubleEq(2.0));
+            EXPECT_THAT(touchpad_readback->vertical_scroll_scale, DoubleEq(3.0));
+            EXPECT_THAT(trackpoint_readback->horizontal_scroll_scale, DoubleEq(-1.0));
+            EXPECT_THAT(trackpoint_readback->vertical_scroll_scale, DoubleEq(0.5));
+        });
+}
+
+TEST_P(EvdevRecordings, scroll_scale_of_another_device_does_not_affect_scrolling)
+{
+    platform->add_device(trackpoint);
+    platform->add_device(touchpad);
+    platform->start();
+
+    auto const devices = platform->wait_for_devices(2);
+    ASSERT_THAT(devices, SizeIs(2));
+    auto const is_touchpad = [](auto const& device)
+        { return contains(device->get_device_info().capabilities, mi::DeviceCapability::touchpad); };
+    auto const trackpoint_device = *std::ranges::find_if_not(devices, is_touchpad);
+
+    // The touchpad keeps its default scale, so would scroll backwards if it used the trackpoint's
+    platform->run_on_input_thread(
+        [&]
+        {
+            mi::PointerSettings inverted;
+            inverted.vertical_scroll_scale = -1.0;
+            trackpoint_device->apply_settings(inverted);
+        });
+
+    platform->play("thinkpad-touchpad-two-finger-scroll");
+    platform->wait_for_events(
+        [](auto const& events)
+        {
+            auto const motion = pointer_events(events, mir_pointer_action_motion);
+            return std::ranges::any_of(motion, [](auto const* event) { return event->v_scroll().stop; });
+        });
+
+    auto const motion = pointer_events(platform->settled_events(), mir_pointer_action_motion);
+    ASSERT_THAT(motion, Not(IsEmpty()));
+    float total_v_scroll = 0;
+    for (auto const* event : motion)
+    {
+        EXPECT_THAT(event->v_scroll().precise.as_value(), Ge(0));
+        total_v_scroll += event->v_scroll().precise.as_value();
+    }
+    EXPECT_THAT(total_v_scroll, Gt(0));
+}
+
+TEST_P(EvdevRecordings, touchpad_tap_produces_primary_click_when_tap_to_click_is_enabled)
+{
+    auto const device = start_with(touchpad);
+    ASSERT_THAT(device, NotNull());
+
+    platform->run_on_input_thread(
+        [&]
+        {
+            mi::TouchpadSettings settings;
+            settings.tap_to_click = true;
+            device->apply_settings(settings);
+        });
+
+    platform->play("thinkpad-touchpad-tap");
+    platform->wait_for_events(
+        [](auto const& events) { return !pointer_events(events, mir_pointer_action_button_up).empty(); });
+    auto const events = platform->settled_events();
+
+    auto const downs = pointer_events(events, mir_pointer_action_button_down);
+    auto const ups = pointer_events(events, mir_pointer_action_button_up);
+    ASSERT_THAT(downs.size(), Eq(1u));
+    ASSERT_THAT(ups.size(), Eq(1u));
+    EXPECT_THAT(downs.front()->buttons(), Eq(mir_pointer_button_primary));
+    EXPECT_THAT(ups.front()->buttons(), Eq(0u));
 }
 
 TEST_P(EvdevRecordings, typing_hello_produces_key_down_and_up_for_each_letter)
@@ -458,7 +695,9 @@ TEST(EvdevPlatformParity, platforms_produce_the_same_events_from_the_same_record
     for (auto const& [device, recording] : {
         std::pair{keyboard, "thinkpad-keyboard-hello"},
         std::pair{trackpoint, "thinkpad-trackpoint-click"},
-        std::pair{trackpoint, "thinkpad-trackpoint-motion"}})
+        std::pair{trackpoint, "thinkpad-trackpoint-motion"},
+        std::pair{touchpad, "thinkpad-touchpad-motion"},
+        std::pair{touchpad, "thinkpad-touchpad-two-finger-scroll"}})
     {
         SCOPED_TRACE(recording);
         std::vector<mtf::InputRecordingTestHarness::Events> platform_events;

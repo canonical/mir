@@ -131,13 +131,33 @@ public:
 
     std::optional<mi::TouchpadSettings> get_touchpad_settings() const override
     {
-        // TODO(mattkae): Handle touch gestures and settings
-        return std::nullopt;
+        auto const touchpad_settings = impl->get_touchpad_settings();
+        if (!touchpad_settings.is_set)
+            return std::nullopt;
+
+        mi::TouchpadSettings result;
+        result.click_mode = touchpad_settings.click_mode;
+        result.scroll_mode = touchpad_settings.scroll_mode;
+        result.button_down_scroll_button = touchpad_settings.button_down_scroll_button;
+        result.tap_to_click = touchpad_settings.tap_to_click;
+        result.disable_while_typing = touchpad_settings.disable_while_typing;
+        result.disable_with_mouse = touchpad_settings.disable_with_mouse;
+        result.middle_mouse_button_emulation = touchpad_settings.middle_mouse_button_emulation;
+        return result;
     }
 
-    void apply_settings(mi::TouchpadSettings const&) override
+    void apply_settings(mi::TouchpadSettings const& touchpad_settings) override
     {
-        // TODO(mattkae): Handle touch gestures and settings
+        miers::TouchpadSettingsData touchpad_settings_c;
+        touchpad_settings_c.is_set = true;
+        touchpad_settings_c.click_mode = touchpad_settings.click_mode;
+        touchpad_settings_c.scroll_mode = touchpad_settings.scroll_mode;
+        touchpad_settings_c.button_down_scroll_button = touchpad_settings.button_down_scroll_button;
+        touchpad_settings_c.tap_to_click = touchpad_settings.tap_to_click;
+        touchpad_settings_c.disable_while_typing = touchpad_settings.disable_while_typing;
+        touchpad_settings_c.disable_with_mouse = touchpad_settings.disable_with_mouse;
+        touchpad_settings_c.middle_mouse_button_emulation = touchpad_settings.middle_mouse_button_emulation;
+        impl->set_touchpad_settings(touchpad_settings_c);
     }
 
     std::optional<mi::TouchscreenSettings> get_touchscreen_settings() const override
