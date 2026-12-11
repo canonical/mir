@@ -5,6 +5,7 @@ set(
   default_display_buffer_compositor_factory.cpp
   multi_threaded_compositor.cpp
   occlusion.cpp
+  range_damage_tracker.cpp
   default_configuration.cpp
   stream.cpp
   ${PROJECT_SOURCE_DIR}/src/include/server/mir/compositor/stream.h

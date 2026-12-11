@@ -62,6 +62,12 @@ public:
         virtual auto claim_buffer() -> std::shared_ptr<graphics::Buffer> = 0;
 
         /**
+         * Return the buffer without marking this Submission as claimed/consumed.
+         * Returns nullptr if unavailable without claiming.
+         */
+        virtual auto peek_buffer() const -> std::shared_ptr<graphics::Buffer> { return nullptr; }
+
+        /**
          * Logical (destination) size of this buffer
          */
         virtual auto size() const -> geometry::Size = 0;

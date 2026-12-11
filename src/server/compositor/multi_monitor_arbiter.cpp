@@ -56,6 +56,11 @@ public:
         return submission->buffer;
     }
 
+    auto peek_buffer() const -> std::shared_ptr<mg::Buffer> override
+    {
+        return submission->buffer;
+    }
+
     auto size() const -> geom::Size override
     {
         return submission->output_size;

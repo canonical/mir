@@ -263,6 +263,7 @@ global:
     mir::clear_termination_exception*;
     mir::compositor::BufferStream::?BufferStream*;
     mir::compositor::BufferStream::Submission::?Submission*;
+    mir::compositor::BufferStream::Submission::peek_buffer*;
     mir::compositor::Compositor::?Compositor*;
     mir::compositor::Compositor::Compositor*;
     mir::compositor::Compositor::operator*;
@@ -278,6 +279,7 @@ global:
     mir::compositor::DisplayListener::?DisplayListener*;
     mir::compositor::DisplayListener::DisplayListener*;
     mir::compositor::DisplayListener::operator*;
+    mir::compositor::NonClaimingBufferProvider::?NonClaimingBufferProvider*;
     mir::compositor::Scene::?Scene*;
     mir::compositor::Scene::Scene*;
     mir::compositor::SceneElement::?SceneElement*;
@@ -934,11 +936,13 @@ global:
     non-virtual?thunk?to?mir::ServerStatusListener::?ServerStatusListener*;
     non-virtual?thunk?to?mir::compositor::BufferStream::?BufferStream*;
     non-virtual?thunk?to?mir::compositor::BufferStream::Submission::?Submission*;
+    non-virtual?thunk?to?mir::compositor::BufferStream::Submission::peek_buffer*;
     non-virtual?thunk?to?mir::compositor::Compositor::?Compositor*;
     non-virtual?thunk?to?mir::compositor::CompositorReport::?CompositorReport*;
     non-virtual?thunk?to?mir::compositor::DisplayBufferCompositor::?DisplayBufferCompositor*;
     non-virtual?thunk?to?mir::compositor::DisplayBufferCompositorFactory::?DisplayBufferCompositorFactory*;
     non-virtual?thunk?to?mir::compositor::DisplayListener::?DisplayListener*;
+    non-virtual?thunk?to?mir::compositor::NonClaimingBufferProvider::?NonClaimingBufferProvider*;
     non-virtual?thunk?to?mir::compositor::Scene::?Scene*;
     non-virtual?thunk?to?mir::compositor::SceneElement::?SceneElement*;
     non-virtual?thunk?to?mir::compositor::ScreenShooter::?ScreenShooter*;
@@ -1290,6 +1294,7 @@ global:
     typeinfo?for?mir::compositor::DisplayBufferCompositor;
     typeinfo?for?mir::compositor::DisplayBufferCompositorFactory;
     typeinfo?for?mir::compositor::DisplayListener;
+    typeinfo?for?mir::compositor::NonClaimingBufferProvider;
     typeinfo?for?mir::compositor::Scene;
     typeinfo?for?mir::compositor::SceneElement;
     typeinfo?for?mir::compositor::ScreenShooter;
@@ -1501,6 +1506,7 @@ global:
     vtable?for?mir::compositor::DisplayBufferCompositor;
     vtable?for?mir::compositor::DisplayBufferCompositorFactory;
     vtable?for?mir::compositor::DisplayListener;
+    vtable?for?mir::compositor::NonClaimingBufferProvider;
     vtable?for?mir::compositor::Scene;
     vtable?for?mir::compositor::SceneElement;
     vtable?for?mir::compositor::ScreenShooter;
