@@ -9,6 +9,7 @@ set(
   stream.cpp
   ${PROJECT_SOURCE_DIR}/src/include/server/mir/compositor/stream.h
   multi_monitor_arbiter.cpp
+  primary_framebuffer_tracker.cpp
   basic_screen_shooter.cpp
   null_screen_shooter.cpp
   basic_screen_shooter_factory.cpp

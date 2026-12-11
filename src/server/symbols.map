@@ -293,6 +293,9 @@ global:
     mir::compositor::Stream::next_submission_for_compositor*;
     mir::compositor::Stream::set_frame_posted_callback*;
     mir::compositor::Stream::submit_buffer*;
+    mir::compositor::SubmissionIdentity::?SubmissionIdentity*;
+    mir::compositor::SubmissionIdentity::SubmissionIdentity*;
+    mir::compositor::SubmissionIdentity::operator*;
     mir::detail::FdSources::?FdSources*;
     mir::detail::FdSources::FdSources*;
     mir::detail::FdSources::add*;
@@ -948,6 +951,7 @@ global:
     non-virtual?thunk?to?mir::compositor::Stream::next_submission_for_compositor*;
     non-virtual?thunk?to?mir::compositor::Stream::set_frame_posted_callback*;
     non-virtual?thunk?to?mir::compositor::Stream::submit_buffer*;
+    non-virtual?thunk?to?mir::compositor::SubmissionIdentity::?SubmissionIdentity*;
     non-virtual?thunk?to?mir::frontend::BufferStream::?BufferStream*;
     non-virtual?thunk?to?mir::frontend::Connector::?Connector*;
     non-virtual?thunk?to?mir::frontend::DisplayChanger::?DisplayChanger*;
@@ -1295,6 +1299,7 @@ global:
     typeinfo?for?mir::compositor::ScreenShooter;
     typeinfo?for?mir::compositor::ScreenShooterFactory;
     typeinfo?for?mir::compositor::Stream;
+    typeinfo?for?mir::compositor::SubmissionIdentity;
     typeinfo?for?mir::detail::FdSources;
     typeinfo?for?mir::detail::GMainContextHandle;
     typeinfo?for?mir::detail::GSourceHandle;
@@ -1506,6 +1511,7 @@ global:
     vtable?for?mir::compositor::ScreenShooter;
     vtable?for?mir::compositor::ScreenShooterFactory;
     vtable?for?mir::compositor::Stream;
+    vtable?for?mir::compositor::SubmissionIdentity;
     vtable?for?mir::frontend::BufferStream;
     vtable?for?mir::frontend::Connector;
     vtable?for?mir::frontend::DisplayChanger;

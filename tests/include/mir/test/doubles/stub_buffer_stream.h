@@ -66,6 +66,11 @@ public:
             {
                 return graphics::DRMFormat::from_mir_format(mir_pixel_format_xbgr_8888);
             }
+
+            auto submission_identity() const -> std::shared_ptr<void const> override
+            {
+                return nullptr;
+            }
         private:
             std::shared_ptr<graphics::Buffer> const buf;
         };

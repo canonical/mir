@@ -75,6 +75,18 @@ public:
          * Pixel format
          */
         virtual auto pixel_format() const -> graphics::DRMFormat = 0;
+
+        /**
+         * Opaque identity of this submission, shared by all consumers.
+         * A new identity is created for each submit_buffer(), even when the same
+         * buffer is reused. The identity keeps the submitted buffer alive, so a
+         * live identity proves the buffer has not been recycled; holders that
+         * must not extend buffer lifetime keep weak references.
+         * Reading the identity does not claim or consume the frame.
+         * Returns null when no identity is available; callers must assume the frame
+         * may have changed.
+         */
+        virtual auto submission_identity() const -> std::shared_ptr<void const> = 0;
     };
 };
 

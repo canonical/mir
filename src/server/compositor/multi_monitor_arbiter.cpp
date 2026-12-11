@@ -56,6 +56,11 @@ public:
         return submission->buffer;
     }
 
+    auto submission_identity() const -> std::shared_ptr<void const> override
+    {
+        return submission;
+    }
+
     auto size() const -> geom::Size override
     {
         return submission->output_size;

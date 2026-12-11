@@ -470,3 +470,27 @@ TEST_F(MultiMonitorArbiter, second_compositor_advances_schedule_after_both_aquir
     auto cbuffer4 = arbiter->compositor_acquire(&comp_id2).first->claim_buffer();
     EXPECT_THAT(cbuffer1, Not(IsSameBufferAs(cbuffer4)));
 }
+
+TEST_F(MultiMonitorArbiter, submission_identity_is_shared_across_compositors_and_renewed_on_resubmission)
+{
+    int comp_id1{0};
+    int comp_id2{0};
+
+    auto [buffer, size, source] = default_submission_data_from_buffer(buffers[0]);
+    arbiter->submit_buffer(buffer, size, source);
+
+    auto first = arbiter->compositor_acquire(&comp_id1).first;
+    first->claim_buffer();
+    auto second = arbiter->compositor_acquire(&comp_id2).first;
+    second->claim_buffer();
+
+    // Both consumers see the same submission, so they must agree on its identity.
+    EXPECT_EQ(first->submission_identity(), second->submission_identity());
+
+    // Resubmitting the same buffer creates a new submission, and therefore a new identity.
+    arbiter->submit_buffer(buffer, size, source);
+    auto third = arbiter->compositor_acquire(&comp_id1).first;
+    third->claim_buffer();
+
+    EXPECT_NE(first->submission_identity(), third->submission_identity());
+}
