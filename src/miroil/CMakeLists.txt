@@ -81,26 +81,26 @@ if(TARGET doc)
             DEPENDS doc)
 endif()
 
+set(symbols_map_generator_command
+    ${PROJECT_SOURCE_DIR}/tools/symbols_map_generator/main.py
+    --library-name miroil
+    --version ${MIROIL_VERSION}
+    "--symbols-map-path=${CMAKE_CURRENT_SOURCE_DIR}/symbols.map"
+    "--external-headers-directory=${PROJECT_SOURCE_DIR}/include/miroil"
+    "--include-dirs=$<JOIN:$<TARGET_PROPERTY:miroil,INCLUDE_DIRECTORIES>,:>"
+)
+
 add_custom_target(
         generate-miroil-symbols-map
-        COMMAND ${PROJECT_SOURCE_DIR}/tools/symbols_map_generator/main.py
-        --library-name miroil
-        --version ${MIROIL_VERSION}
-        --symbols-map-path="${CMAKE_CURRENT_SOURCE_DIR}/symbols.map"
-        --external-headers-directory="${PROJECT_SOURCE_DIR}/include/miroil"
-        --include-dirs "$<JOIN:$<TARGET_PROPERTY:miroil,INCLUDE_DIRECTORIES>,:>"
-        WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
+        COMMAND ${symbols_map_generator_command}
+        WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+        VERBATIM)
 
 add_custom_target(
         check-miroil-symbols-map
-        COMMAND ${PROJECT_SOURCE_DIR}/tools/symbols_map_generator/main.py
-        --library-name miroil
-        --version ${MIROIL_VERSION}
-        --symbols-map-path="${CMAKE_CURRENT_SOURCE_DIR}/symbols.map"
-        --external-headers-directory="${PROJECT_SOURCE_DIR}/include/miroil"
-        --include-dirs "$<JOIN:$<TARGET_PROPERTY:miroil,INCLUDE_DIRECTORIES>,:>"
-        --diff
-        WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
+        COMMAND ${symbols_map_generator_command} --diff
+        WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+        VERBATIM)
 
 install(TARGETS     miroil                           LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}")
 install(DIRECTORY   ${CMAKE_SOURCE_DIR}/include/miroil       DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")

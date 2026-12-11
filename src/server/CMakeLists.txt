@@ -140,23 +140,24 @@ install(FILES ${CMAKE_CURRENT_BINARY_DIR}/mirserver-internal.pc
     DESTINATION ${CMAKE_INSTALL_LIBDIR}/pkgconfig
 )
 
+set(symbols_map_generator_command
+    ${PROJECT_SOURCE_DIR}/tools/symbols_map_generator/main.py
+    --library-name mir_server
+    --version ${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR}
+    "--symbols-map-path=${CMAKE_CURRENT_SOURCE_DIR}/symbols.map"
+    "--external-headers-directory=${PROJECT_SOURCE_DIR}/include/server"
+    "--internal-headers-directory=${PROJECT_SOURCE_DIR}/src/include/server"
+    "--include-dirs=$<JOIN:$<TARGET_PROPERTY:mirserverobjects,INCLUDE_DIRECTORIES>,:>:$<JOIN:$<TARGET_PROPERTY:PkgConfig::UUID,INTERFACE_INCLUDE_DIRECTORIES>,:>"
+)
+
 add_custom_target(
     generate-mirserver-symbols-map
-    COMMAND ${PROJECT_SOURCE_DIR}/tools/symbols_map_generator/main.py
-        --library-name mir_server
-        --version ${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR}
-        --symbols-map-path="${CMAKE_CURRENT_SOURCE_DIR}/symbols.map"
-        --include-dirs="$<JOIN:$<TARGET_PROPERTY:mirserverobjects,INCLUDE_DIRECTORIES>,:>:$<JOIN:$<TARGET_PROPERTY:PkgConfig::UUID,INTERFACE_INCLUDE_DIRECTORIES>,:>"
-    WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
+    COMMAND ${symbols_map_generator_command}
+    WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+    VERBATIM)
 
 add_custom_target(
   check-mirserver-symbols-map
-  COMMAND ${PROJECT_SOURCE_DIR}/tools/symbols_map_generator/main.py
-      --library-name mir_server
-      --version ${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR}
-      --symbols-map-path="${CMAKE_CURRENT_SOURCE_DIR}/symbols.map"
-      --external-headers-directory="${PROJECT_SOURCE_DIR}/include/server"
-      --internal-headers-directory="${PROJECT_SOURCE_DIR}/src/include/server"
-        --include-dirs="$<JOIN:$<TARGET_PROPERTY:mirserverobjects,INCLUDE_DIRECTORIES>,:>:$<JOIN:$<TARGET_PROPERTY:PkgConfig::UUID,INTERFACE_INCLUDE_DIRECTORIES>,:>"
-      --diff
-  WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
+  COMMAND ${symbols_map_generator_command} --diff
+  WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+  VERBATIM)

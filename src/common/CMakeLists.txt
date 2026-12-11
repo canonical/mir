@@ -81,23 +81,23 @@ install(
   FILES ${CMAKE_CURRENT_BINARY_DIR}/mircommon.pc
   DESTINATION ${CMAKE_INSTALL_LIBDIR}/pkgconfig
 )
-add_custom_target(
+set(symbols_map_generator_command
+    ${PROJECT_SOURCE_DIR}/tools/symbols_map_generator/main.py
+    --library-name mir_common
+    --version ${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR}
+    "--symbols-map-path=${CMAKE_CURRENT_SOURCE_DIR}/symbols.map"
+    "--external-headers-directory=${PROJECT_SOURCE_DIR}/include/common"
+    "--include-dirs=$<JOIN:$<TARGET_PROPERTY:mircommon,INTERFACE_INCLUDE_DIRECTORIES>,:>"
+)
 
+add_custom_target(
     generate-mircommon-symbols-map
-    COMMAND ${PROJECT_SOURCE_DIR}/tools/symbols_map_generator/main.py
-        --library-name mir_common
-        --version ${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR}
-        --symbols-map-path="${CMAKE_CURRENT_SOURCE_DIR}/symbols.map"
-        --include-dirs="$<JOIN:$<TARGET_PROPERTY:mircommon,INTERFACE_INCLUDE_DIRECTORIES>,:>"
-    WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
+    COMMAND ${symbols_map_generator_command}
+    WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+    VERBATIM)
 
 add_custom_target(
     check-mircommon-symbols-map
-    COMMAND ${PROJECT_SOURCE_DIR}/tools/symbols_map_generator/main.py
-        --library-name mir_common
-        --version ${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR}
-        --symbols-map-path="${CMAKE_CURRENT_SOURCE_DIR}/symbols.map"
-        --external-headers-directory="${PROJECT_SOURCE_DIR}/include/common"
-        --include-dirs="$<JOIN:$<TARGET_PROPERTY:mircommon,INTERFACE_INCLUDE_DIRECTORIES>,:>"
-        --diff
-    WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
+    COMMAND ${symbols_map_generator_command} --diff
+    WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+    VERBATIM)
