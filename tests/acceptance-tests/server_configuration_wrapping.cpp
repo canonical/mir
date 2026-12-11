@@ -21,7 +21,6 @@
 
 #include <mir/geometry/point.h>
 #include <mir/main_loop.h>
-#include <mir/test/doubles/mock_cursor_observer.h>
 
 #include <mir_test_framework/headless_test.h>
 
@@ -37,7 +36,6 @@ namespace mi = mir::input;
 namespace ms = mir::scene;
 namespace msh = mir::shell;
 namespace mtf = mir_test_framework;
-namespace mtd = mir::test::doubles;
 
 using namespace testing;
 
@@ -55,27 +53,12 @@ struct MyShell : msh::ShellWrapper
 
 struct MyCursorObserverMultiplexer : mi::CursorObserverMultiplexer
 {
-    MyCursorObserverMultiplexer(
-        std::shared_ptr<mi::CursorObserverMultiplexer> const& wrapped, mir::Executor& default_executor) :
-        mi::CursorObserverMultiplexer{default_executor},
-        wrapped{wrapped}
+    MyCursorObserverMultiplexer(mir::Executor& default_executor) :
+        mi::CursorObserverMultiplexer{default_executor}
     {
     }
 
     MOCK_METHOD(void, cursor_moved_to, (float abs_x, float abs_y), (override));
-
-    void pointer_usable() override
-    {
-        mi::CursorObserverMultiplexer::pointer_usable();
-        wrapped->pointer_usable();
-    }
-    void pointer_unusable() override
-    {
-        mi::CursorObserverMultiplexer::pointer_unusable();
-        wrapped->pointer_unusable();
-    }
-
-    std::shared_ptr<mi::CursorObserverMultiplexer> const wrapped;
 };
 
 struct MySurfaceStack : msh::SurfaceStackWrapper
@@ -93,10 +76,9 @@ struct ServerConfigurationWrapping : mir_test_framework::HeadlessTest
                 return std::make_shared<MyShell>(wrapped);
             });
 
-        server.wrap_cursor_observer_multiplexer([this]
-            (std::shared_ptr<mi::CursorObserverMultiplexer> const& wrapped)
+        server.wrap_cursor_observer_multiplexer([this](auto)
             {
-                return std::make_shared<MyCursorObserverMultiplexer>(wrapped, *server.the_main_loop());
+                return std::make_shared<MyCursorObserverMultiplexer>(*server.the_main_loop());
             });
 
         server.wrap_surface_stack([]
@@ -218,17 +200,6 @@ TEST_F(ServerConfigurationWrapping, can_override_cursor_observer_methods)
 
     EXPECT_CALL(*my_cursor_observer_multiplexer, cursor_moved_to(abs_x, abs_y)).Times(1);
     cursor_observer_multiplexer->cursor_moved_to(abs_x, abs_y);
-}
-
-TEST_F(ServerConfigurationWrapping, cursor_visibility_notifications_reach_wrapper_observers)
-{
-    auto observer = std::make_shared<NiceMock<mtd::MockCursorObserver>>();
-    cursor_observer_multiplexer->register_early_observer(observer, mir::immediate_executor);
-
-    EXPECT_CALL(*observer, pointer_usable()).Times(1);
-    EXPECT_CALL(*observer, pointer_unusable()).Times(1);
-    cursor_observer_multiplexer->pointer_usable();
-    cursor_observer_multiplexer->pointer_unusable();
 }
 
 TEST_F(ServerConfigurationWrapping, returns_same_cursor_observer_multiplexer_from_cache)

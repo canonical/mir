@@ -625,7 +625,7 @@ TEST_F(TestCursorController, forwards_cursor_moved_to)
     controller.cursor_moved_to(abs_x, abs_y);
 }
 
-TEST_F(TestCursorController, set_hidden_updates_cursor_and_pointer_visibility)
+TEST_F(TestCursorController, hide_and_show_update_cursor_and_pointer_visibility)
 {
     StubScene targets{};
     TestController controller{targets, cursor, default_cursor_image, cursor_observer};
@@ -637,8 +637,8 @@ TEST_F(TestCursorController, set_hidden_updates_cursor_and_pointer_visibility)
         EXPECT_CALL(*cursor_observer, pointer_usable()).Times(1);
         EXPECT_CALL(cursor, show(_)).Times(1);
     }
-    controller.set_hidden(true);
-    controller.set_hidden(false);
+    controller.hide();
+    controller.show();
 }
 
 TEST_F(TestCursorController, cursor_image_change_is_not_shown_while_hidden)
@@ -646,7 +646,7 @@ TEST_F(TestCursorController, cursor_image_change_is_not_shown_while_hidden)
     StubInputSurface surface{rect_1_1_1_1, std::make_shared<NamedCursorImage>(cursor_name_1)};
     StubScene targets({mt::fake_shared(surface)});
     TestController controller{targets, cursor, default_cursor_image, cursor_observer};
-    controller.set_hidden(true);
+    controller.hide();
 
     EXPECT_CALL(cursor, show(_)).Times(0);
 
@@ -678,7 +678,7 @@ struct TestCursorControllerQueuedUpdates : TestCursorController
 TEST_F(TestCursorControllerQueuedUpdates, image_update_queued_before_hiding_does_not_show_the_cursor)
 {
     controller->image_set_to(std::make_shared<NamedCursorImage>(cursor_name_1));
-    controller->set_hidden(true);
+    controller->hide();
 
     EXPECT_CALL(cursor, show(_)).Times(0);
     EXPECT_CALL(cursor, hide()).Times(AtLeast(1));
@@ -688,9 +688,9 @@ TEST_F(TestCursorControllerQueuedUpdates, image_update_queued_before_hiding_does
 
 TEST_F(TestCursorControllerQueuedUpdates, hide_queued_before_showing_does_not_hide_the_cursor)
 {
-    controller->set_hidden(true);
+    controller->hide();
     controller->image_set_to(std::make_shared<NamedCursorImage>(cursor_name_1));
-    controller->set_hidden(false);
+    controller->show();
 
     EXPECT_CALL(cursor, hide()).Times(0);
     EXPECT_CALL(cursor, show(CursorNamed(cursor_name_1))).Times(AtLeast(1));
@@ -703,7 +703,7 @@ TEST_F(TestCursorControllerQueuedUpdates, pointer_visibility_is_notified_before_
     EXPECT_CALL(*cursor_observer, pointer_unusable()).Times(1);
     EXPECT_CALL(cursor, hide()).Times(0);
 
-    controller->set_hidden(true);
+    controller->hide();
 
     Mock::VerifyAndClearExpectations(cursor_observer.get());
     Mock::VerifyAndClearExpectations(&cursor);
@@ -711,7 +711,7 @@ TEST_F(TestCursorControllerQueuedUpdates, pointer_visibility_is_notified_before_
 
 TEST_F(TestCursorControllerQueuedUpdates, queued_update_does_nothing_after_controller_is_destroyed)
 {
-    controller->set_hidden(true);
+    controller->hide();
     controller.reset();
 
     EXPECT_CALL(cursor, show(_)).Times(0);
@@ -733,8 +733,8 @@ TEST_F(TestCursorController, cursor_may_reenter_controller_from_show_and_hide)
         ON_CALL(cursor, hide()).WillByDefault([&] { controller.update_cursor_image(); });
 
         controller.image_set_to(image);
-        controller.set_hidden(true);
-        controller.set_hidden(false);
+        controller.hide();
+        controller.show();
         controller.pointer_unusable();
         controller.pointer_usable();
     });
@@ -745,7 +745,7 @@ TEST_F(TestCursorController, first_pointing_device_shows_a_previously_hidden_cur
     StubScene targets{};
     TestController controller{targets, cursor, default_cursor_image, cursor_observer};
     controller.pointer_unusable();
-    controller.set_hidden(true);
+    controller.hide();
 
     EXPECT_CALL(cursor, show(_)).Times(1);
     EXPECT_CALL(*cursor_observer, pointer_usable()).Times(1);

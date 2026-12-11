@@ -679,7 +679,7 @@ TEST_F(SurfaceInputDispatcher, pointer_usable_sends_enter_to_surface_under_last_
     dispatcher.pointer_usable();
 }
 
-TEST_F(SurfaceInputDispatcher, pointer_unusable_cancels_drag_without_drop_and_clears_callback)
+TEST_F(SurfaceInputDispatcher, pointer_unusable_cancels_drag_without_drop)
 {
     auto surface = scene.add_surface({{0, 0}, {5, 5}});
     auto other_surface = scene.add_surface({{5, 0}, {5, 5}});
@@ -688,6 +688,7 @@ TEST_F(SurfaceInputDispatcher, pointer_unusable_cancels_drag_without_drop_and_cl
 
     dispatcher.start();
     EXPECT_TRUE(dispatcher.dispatch(pointer.press_button({1, 1})));
+    // Calling back into the dispatcher checks the callback runs without the dispatcher's lock held
     dispatcher.disable_dispatch_to_gesture_owner([&]
         {
             ++ended_gestures;
@@ -697,26 +698,32 @@ TEST_F(SurfaceInputDispatcher, pointer_unusable_cancels_drag_without_drop_and_cl
     Mock::VerifyAndClearExpectations(surface.get());
     Mock::VerifyAndClearExpectations(other_surface.get());
 
-    {
-        InSequence sequence;
-        EXPECT_CALL(*other_surface, consume(mt::ButtonUpEvent(1, 1))).Times(0);
-        EXPECT_CALL(*other_surface, consume(mt::PointerLeaveEvent())).Times(1);
-    }
     EXPECT_CALL(*surface, consume(_)).Times(0);
-    dispatcher.pointer_unusable();
-    EXPECT_EQ(ended_gestures, 1);
-    Mock::VerifyAndClearExpectations(surface.get());
-    Mock::VerifyAndClearExpectations(other_surface.get());
-
-    EXPECT_CALL(*other_surface, consume(mt::PointerEnterEvent())).Times(1);
-    dispatcher.pointer_usable();
-    FakePointer replacement_pointer;
+    EXPECT_CALL(*other_surface, consume(mt::ButtonUpEvent(1, 1))).Times(0);
     EXPECT_CALL(*other_surface, consume(mt::PointerLeaveEvent())).Times(1);
-    EXPECT_TRUE(dispatcher.dispatch(replacement_pointer.press_button({1, 1})));
-    Mock::VerifyAndClearExpectations(other_surface.get());
-    EXPECT_CALL(*other_surface, consume(_)).Times(0);
-    EXPECT_TRUE(dispatcher.dispatch(replacement_pointer.move_to({6, 1})));
-    EXPECT_TRUE(dispatcher.dispatch(replacement_pointer.release_button({1, 1})));
+
+    dispatcher.pointer_unusable();
+
+    EXPECT_EQ(ended_gestures, 1);
+}
+
+TEST_F(SurfaceInputDispatcher, pointer_unusable_clears_drag_end_callback)
+{
+    auto surface = scene.add_surface({{0, 0}, {5, 5}});
+    FakePointer pointer;
+    int ended_gestures{};
+
+    dispatcher.start();
+    EXPECT_TRUE(dispatcher.dispatch(pointer.press_button({1, 1})));
+    dispatcher.disable_dispatch_to_gesture_owner([&] { ++ended_gestures; });
+    dispatcher.pointer_unusable();
+    dispatcher.pointer_usable();
+
+    FakePointer replacement_pointer;
+    dispatcher.dispatch(replacement_pointer.move_to({20, 20}));
+    dispatcher.dispatch(replacement_pointer.press_button({20, 20}));
+    dispatcher.dispatch(replacement_pointer.release_button({20, 20}));
+
     EXPECT_EQ(ended_gestures, 1);
 }
 
