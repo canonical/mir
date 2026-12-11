@@ -37,6 +37,7 @@ struct MockBufferStream : public compositor::BufferStream
         MOCK_METHOD(geometry::Size, size, (), (const override));
         MOCK_METHOD(geometry::RectangleD, source_rect, (), (const override));
         MOCK_METHOD(graphics::DRMFormat, pixel_format, (), (const override));
+        MOCK_METHOD(std::shared_ptr<void const>, submission_identity, (), (const override));
     };
 
     int buffers_ready_{0};
