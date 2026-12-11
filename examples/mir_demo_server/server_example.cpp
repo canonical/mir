@@ -32,6 +32,7 @@
 #include <miral/wayland_extensions.h>
 #include <miral/x11_support.h>
 #include <miral/cursor_scale.h>
+#include <miral/hide_cursor.h>
 #include <miral/output_filter.h>
 #include <miral/bounce_keys.h>
 #include <miral/slow_keys.h>
@@ -134,6 +135,7 @@ try
     runner.set_exception_handler(exception_handler);
 
     miral::CursorScale cursor_scale{config_store};
+    miral::HideCursor hide_cursor{config_store};
     miral::DecorationStyle decoration_style{config_store};
     miral::OutputFilter output_filter{config_store};
     miral::InputConfiguration input_configuration{config_store};
@@ -174,6 +176,7 @@ try
         output_filter,
         input_configuration,
         cursor_scale,
+        hide_cursor,
         bounce_keys,
         slow_keys,
         sticky_keys,
