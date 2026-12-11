@@ -18,8 +18,12 @@ import logging
 import sys
 import os
 import argparse
+import glob
+import itertools
+import re
 import concurrent.futures
 from pathlib import Path
+from textwrap import dedent
 from typing import Optional, TypedDict
 from collections import OrderedDict
 import bisect
@@ -28,10 +32,9 @@ logging.basicConfig(level=logging.INFO)
 _logger = logging.getLogger(__name__)
 
 LIBRARY_NOT_FOUND_ERROR_MSG: str = """\
-    Please install libclang-19-dev and python3-clang-19.
-    Also, ensure that the required environment variables are set correctly. (e.g.)
-        export MIR_SYMBOLS_MAP_GENERATOR_CLANG_SO_PATH=/usr/lib/llvm-19/lib/libclang.so.1
-        export MIR_SYMBOLS_MAP_GENERATOR_CLANG_LIBRARY_PATH=/usr/lib/llvm-19/lib"""
+    Please install libclang-dev and python3-clang, with matching LLVM versions.
+    If libclang is installed in a non-standard location, point to it with (e.g.)
+        export MIR_SYMBOLS_MAP_GENERATOR_CLANG_SO_PATH=/usr/lib/llvm-21/lib/libclang.so.1"""
 
 try:
     import clang.cindex
@@ -41,10 +44,47 @@ except ModuleNotFoundError as e:
     sys.exit(1)
 
 
+def _llvm_major_version(path: str) -> int:
+    match = re.search(r"(?:llvm-|libclang-|libclang\.so\.)(\d+)", path)
+    return int(match.group(1)) if match else -1
+
+
+def find_libclang() -> Optional[str]:
+    """
+    Returns the path of the libclang shared library to use, or None if none was found.
+
+    Prefers the LLVM version the Python bindings were built for, then the newest one.
+    """
+    # The bindings default to the library name of their own version (e.g. "libclang-21.so")
+    bindings_version = _llvm_major_version(clang.cindex.Config().get_filename() or "")
+
+    patterns = [
+        "/usr/lib/llvm-*/lib/libclang-*.so.1",  # Debian, Ubuntu
+        "/usr/lib/llvm-*/lib/libclang.so.1",
+        "/usr/lib/*-linux-gnu/libclang-*.so.1",
+        "/usr/lib64/libclang.so.*",  # Fedora
+        "/usr/lib/libclang.so.*",  # Alpine, Arch
+    ]
+    candidates = itertools.chain.from_iterable(map(glob.glob, patterns))
+    return max(
+        candidates,
+        key=lambda path: (
+            bindings_version != -1 and _llvm_major_version(path) == bindings_version,
+            _llvm_major_version(path),
+        ),
+        default=None,
+    )
+
+
 HIDDEN_SYMBOLS = {
+    "miral::ApplicationInfo::add_window*;",
+    "miral::ApplicationInfo::remove_window*;",
     "miral::SessionLockListener::?SessionLockListener*;",
     "miral::WaylandExtensions::Context::?Context*;",
     "miral::WaylandExtensions::Context::Context*;",
+    "miral::WaylandExtensions::EnableInfo::EnableInfo*;",
+    "miral::WindowInfo::add_child*;",
+    "miral::WindowInfo::remove_child*;",
     "vtable?for?miral::WaylandExtensions::Context;",
     "mir::DefaultServerConfiguration::pointer_input_dispatcher*;",
     "miral::CursorScale::CursorScale*;",
@@ -68,6 +108,53 @@ HIDDEN_SYMBOLS = {
     "miral::operator*;",
     # HACK: Need to properly handle symbol added in https://github.com/canonical/mir/pull/5334
     "miral::pre_init*;",
+    "mir::DefaultServerConfiguration::the_broadcasting_session_event_sink*;",
+    "mir::DefaultServerConfiguration::the_platform_libaries*;",
+    "mir::GLibMainLoop::handle_exception*;",
+    "mir::GLibMainLoop::should_process_actions_for*;",
+    "mir::detail::SignalSources::dispatch_pending_signal*;",
+    "mir::detail::SignalSources::dispatch_signal*;",
+    "mir::detail::SignalSources::ensure_signal_is_handled*;",
+    "mir::detail::SignalSources::read_pending_signal*;",
+    "mir::frontend::SessionCredentials::resolve_if_flatpak*;",
+    "mir::frontend::SessionCredentials::resolve_if_snap*;",
+    "mir::input::CursorController::set_cursor_image_locked*;",
+    "mir::input::CursorController::update_cursor_image_locked*;",
+    "mir::input::CursorObserverMultiplexer::send_initial_state_locked*;",
+    "mir::input::Validator::ensure_stream_validity_locked*;",
+    "mir::input::Validator::handle_touch_event*;",
+    "mir::input::VirtualInputDevice::apply_settings*;",
+    "mir::input::VirtualInputDevice::get_device_info*;",
+    "mir::input::VirtualInputDevice::get_pointer_settings*;",
+    "mir::input::VirtualInputDevice::get_touchpad_settings*;",
+    "mir::input::VirtualInputDevice::get_touchscreen_settings*;",
+    "mir::input::VirtualInputDevice::start*;",
+    "mir::input::VirtualInputDevice::stop*;",
+    "mir::input::receiver::XKBMapperRegistrar::get_compose_state*;",
+    "mir::input::receiver::XKBMapperRegistrar::get_keymapping_state*;",
+    "mir::input::receiver::XKBMapperRegistrar::notify_leds_changed*;",
+    "mir::input::receiver::XKBMapperRegistrar::set_keymap*;",
+    "mir::input::receiver::XKBMapperRegistrar::update_modifier*;",
+    "mir::scene::BasicSurface::clear_frame_posted_callbacks*;",
+    "mir::scene::BasicSurface::content_top_left*;",
+    "mir::scene::BasicSurface::linearised_track_outputs*;",
+    "mir::scene::BasicSurface::set_preferred_orientation*;",
+    "mir::scene::BasicSurface::track_outputs*;",
+    "mir::scene::BasicSurface::update_frame_posted_callbacks*;",
+    "mir::scene::OutputPropertiesCache::get_cache*;",
+    "mir::shell::AbstractShell::add_grabbing_popup*;",
+    "mir::shell::SystemCompositorWindowManager::add_session*;",
+    "mir::shell::SystemCompositorWindowManager::add_surface*;",
+    "mir::shell::SystemCompositorWindowManager::handle_keyboard_event*;",
+    "mir::shell::SystemCompositorWindowManager::handle_pointer_event*;",
+    "mir::shell::SystemCompositorWindowManager::handle_raise_surface*;",
+    "mir::shell::SystemCompositorWindowManager::handle_request_move*;",
+    "mir::shell::SystemCompositorWindowManager::handle_request_resize*;",
+    "mir::shell::SystemCompositorWindowManager::handle_touch_event*;",
+    "mir::shell::SystemCompositorWindowManager::modify_surface*;",
+    "mir::shell::SystemCompositorWindowManager::remove_session*;",
+    "mir::shell::SystemCompositorWindowManager::remove_surface*;",
+    "mir::shell::SystemCompositorWindowManager::surface_ready*;",
 }
 
 
@@ -152,7 +239,7 @@ def has_vtable(node: clang.cindex.Cursor):
         if child.kind != clang.cindex.CursorKind.CXX_BASE_SPECIFIER:
             continue
 
-        class_or_struct_node = clang.cindex.conf.lib.clang_getCursorDefinition(child)
+        class_or_struct_node = child.get_definition()
         if class_or_struct_node is None:
             continue
 
@@ -176,9 +263,7 @@ def has_virtual_base_class(node: clang.cindex.Cursor):
         if clang.cindex.conf.lib.clang_isVirtualBase(child):
             result = True
         else:
-            class_or_struct_node = clang.cindex.conf.lib.clang_getCursorDefinition(
-                child
-            )
+            class_or_struct_node = child.get_definition()
             if class_or_struct_node is None:
                 continue
 
@@ -188,6 +273,27 @@ def has_virtual_base_class(node: clang.cindex.Cursor):
             break
 
     return result
+
+
+def is_inline_variable(node: clang.cindex.Cursor) -> bool:
+    """
+    Returns True if the variable is an inline definition.
+
+    Static data members declared ``constexpr`` (and ``inline`` variables) are
+    implicitly inline and are not emitted as exported symbols unless odr-used.
+    Namespace-scope ``const``/``constexpr`` definitions have internal linkage.
+    Declarations (``extern``, or ``static`` without an initializer) may still be
+    defined in a .cpp file and exported, so they are not skipped.
+    """
+    return (
+        node.kind == clang.cindex.CursorKind.VAR_DECL
+        and node.is_definition()
+        and node.storage_class != clang.cindex.StorageClass.EXTERN
+        and (
+            node.storage_class == clang.cindex.StorageClass.STATIC
+            or node.type.is_const_qualified()
+        )
+    )
 
 
 def is_function_inline(node: clang.cindex.Cursor):
@@ -208,16 +314,40 @@ def is_function_inline(node: clang.cindex.Cursor):
     return bool(clang.cindex.conf.lib.clang_Cursor_isFunctionInlined(node))
 
 
+def _template_argument_spelling(node: clang.cindex.Cursor, index: int) -> str:
+    """
+    Returns the spelling of the template argument at ``index``.
+
+    ``Type.get_template_argument_type()`` only works for type arguments. For a
+    non-type argument (e.g. ``CLOCK_MONOTONIC``) it returns an invalid type with
+    an empty spelling, which would render as ``<>`` and never match the real
+    demangled name. Render integral arguments by value instead.
+    """
+    try:
+        kind = node.get_template_argument_kind(index)
+    except ValueError:
+        # Newer libclang versions report argument kinds (template, pack, ...)
+        # that the Python bindings do not know about. Fall back to the type.
+        return node.type.get_template_argument_type(index).spelling
+
+    if kind == clang.cindex.TemplateArgumentKind.INTEGRAL:
+        return str(node.get_template_argument_value(index))
+    return node.type.get_template_argument_type(index).spelling
+
+
 def get_namespace_str(node: clang.cindex.Cursor) -> list[str]:
     if node.kind == clang.cindex.CursorKind.TRANSLATION_UNIT:
         return []
 
     spelling = node.spelling
-    n_template_args = node.type.get_num_template_arguments()
+    n_template_args = (
+        node.type.get_num_template_arguments()
+        if node.kind != clang.cindex.CursorKind.VAR_DECL
+        else -1
+    )
     if n_template_args != -1:
         template_types = [
-            node.type.get_template_argument_type(i).spelling
-            for i in range(n_template_args)
+            _template_argument_spelling(node, i) for i in range(n_template_args)
         ]
         spelling += "<" + ",".join(template_types) + ">"
     if is_operator(node):
@@ -231,8 +361,22 @@ def get_namespace_str(node: clang.cindex.Cursor) -> list[str]:
 def traverse_ast(
     node: clang.cindex.Cursor, filename: str, result: set[str]
 ) -> set[str]:
-    # Ignore private and protected variables
-    if node.access_specifier == clang.cindex.AccessSpecifier.PRIVATE:
+    # Private functions still produce symbols in the shared library.
+    is_function = node.kind in (
+        clang.cindex.CursorKind.FUNCTION_DECL,
+        clang.cindex.CursorKind.CXX_METHOD,
+        clang.cindex.CursorKind.CONSTRUCTOR,
+        clang.cindex.CursorKind.DESTRUCTOR,
+        clang.cindex.CursorKind.CONVERSION_FUNCTION,
+    )
+    is_deleted = (
+        node.kind != clang.cindex.CursorKind.FUNCTION_DECL
+        and is_function
+        and node.is_deleted_method()
+    )
+    if node.access_specifier == clang.cindex.AccessSpecifier.PRIVATE and (
+        not is_function or is_deleted
+    ):
         return result
 
     # Check if we need to output a symbol
@@ -244,7 +388,10 @@ def traverse_ast(
                 and not is_function_inline(node)
             )
             or node.kind == clang.cindex.CursorKind.CXX_METHOD
-            or node.kind == clang.cindex.CursorKind.VAR_DECL
+            or (
+                node.kind == clang.cindex.CursorKind.VAR_DECL
+                and not is_inline_variable(node)
+            )
             or node.kind == clang.cindex.CursorKind.CONSTRUCTOR
             or node.kind == clang.cindex.CursorKind.DESTRUCTOR
             or node.kind == clang.cindex.CursorKind.CONVERSION_FUNCTION
@@ -321,9 +468,7 @@ def traverse_ast(
                         if child.kind != clang.cindex.CursorKind.CXX_BASE_SPECIFIER:
                             continue
 
-                        class_or_struct_node = (
-                            clang.cindex.conf.lib.clang_getCursorDefinition(child)
-                        )
+                        class_or_struct_node = child.get_definition()
                         if class_or_struct_node is None:
                             continue
 
@@ -516,11 +661,7 @@ def main():
         "and creates a list of new internal and external symbols.\n"
         "By default, the script updates the corresponding symbols.map file automatically. "
         "To view this diff only, the user may provide the --diff option.\n"
-        "Please install libclang-19-dev and python3-clang-19 before using this tool.\n"
-        "You must also specify the 'MIR_SYMBOLS_MAP_GENERATOR_CLANG_SO_PATH' and 'MIR_SYMBOLS_MAP_GENERATOR_CLANG_LIBRARY_PATH'"
-        " environment variables, for example:"
-        "\n    export MIR_SYMBOLS_MAP_GENERATOR_CLANG_SO_PATH=/usr/lib/llvm-19/lib/libclang.so.1"
-        "\n    export MIR_SYMBOLS_MAP_GENERATOR_CLANG_LIBRARY_PATH=/usr/lib/llvm-19/lib",
+        + dedent(LIBRARY_NOT_FOUND_ERROR_MSG),
         formatter_class=argparse.RawTextHelpFormatter,
     )
     parser.add_argument(
@@ -567,6 +708,18 @@ def main():
 
     args = parser.parse_args()
 
+    if args.external_headers is None and args.internal_headers is None:
+        parser.error(
+            "at least one of --external-headers-directory or --internal-headers-directory is required"
+        )
+    for headers in (args.external_headers, args.internal_headers):
+        if headers is not None and not headers.is_dir():
+            parser.error(
+                f"{headers} does not exist"
+                if not headers.exists()
+                else f"{headers} is not a directory"
+            )
+
     if args.diff:
         _logger.info("symbols_map_generator is running in 'diff' mode")
     else:
@@ -577,72 +730,21 @@ def main():
         file_path = os.environ["MIR_SYMBOLS_MAP_GENERATOR_CLANG_SO_PATH"]
         _logger.info(f"MIR_SYMBOLS_MAP_GENERATOR_CLANG_SO_PATH is {file_path}")
         clang.cindex.Config.set_library_file(file_path)
-    else:
-        clang_so_paths = [
-            "/usr/lib/llvm-19/lib/libclang.so.1",
-            "/usr/lib/x86_64-linux-gnu/libclang-19.so.1",
-            "/usr/lib/aarch64-linux-gnu/libclang-19.so.1",
-            "/usr/lib/libclang-19.so.1",
-            "/usr/lib/llvm-18/lib/libclang-18.so.1",
-            "/usr/lib/x86_64-linux-gnu/libclang-18.so.1",
-            "/usr/lib/aarch64-linux-gnu/libclang-18.so.1",
-            "/usr/lib/libclang-18.so.1",
-        ]
-
-        # Find libclang.so.1
-        found_so = None
-        for path in clang_so_paths:
-            if os.path.isfile(path):
-                found_so = path
-                _logger.debug(f"Found libclang.so.1 at: {path}")
-                break
-
-        if found_so is not None:
-            clang.cindex.Config.set_library_file(found_so)
-            _logger.info(f"Using found libclang.so.1 at: {found_so}")
-        else:
-            _logger.error(
-                "Could not find libclang.so.1 in the environment. "
-                "You may want to set MIR_SYMBOLS_MAP_GENERATOR_CLANG_SO_PATH "
-                "if libclang.so.1 is manually installed in a non-standard directory."
-            )
-            exit(1)
-
-    if "MIR_SYMBOLS_MAP_GENERATOR_CLANG_LIBRARY_PATH" in os.environ:
+    elif "MIR_SYMBOLS_MAP_GENERATOR_CLANG_LIBRARY_PATH" in os.environ:
         library_path = os.environ["MIR_SYMBOLS_MAP_GENERATOR_CLANG_LIBRARY_PATH"]
         _logger.info(f"MIR_SYMBOLS_MAP_GENERATOR_CLANG_LIBRARY_PATH is {library_path}")
         clang.cindex.Config.set_library_path(library_path)
     else:
-        clang_lib_dirs = [
-            "/usr/lib/llvm-19/lib",
-            "/usr/lib/llvm-18/lib",
-            "/usr/lib/x86_64-linux-gnu",
-            "/usr/lib/aarch64-linux-gnu",
-            "/usr/lib",
-        ]
-
-        # Find library directory
-        found_lib = None
-        for lib_dir in clang_lib_dirs:
-            if os.path.isdir(lib_dir):
-                # Check if directory contains libclang files
-                for file in os.listdir(lib_dir):
-                    if file.startswith("libclang") and ".so" in file:
-                        found_lib = lib_dir
-                        _logger.debug(f"Found clang library directory at: {lib_dir}")
-                        break
-            if found_lib:
-                break
-        if found_lib is not None:
-            clang.cindex.Config.set_library_path(found_lib)
-            _logger.info(f"Using found clang library directory at: {found_lib}")
-        else:
+        found_so = find_libclang()
+        if found_so is None:
             _logger.error(
-                "Could not find clang library directory. "
-                "You may want to set MIR_SYMBOLS_MAP_GENERATOR_CLANG_LIBRARY_PATH "
-                "if clang is not installed in the standard directory."
+                "Could not find libclang. "
+                "You may want to set MIR_SYMBOLS_MAP_GENERATOR_CLANG_SO_PATH "
+                "if libclang is installed in a non-standard location."
             )
             exit(1)
+        _logger.info("Using libclang at: %s", found_so)
+        clang.cindex.Config.set_library_file(found_so)
 
     include_dirs = args.include_dirs.split(":")
     _logger.debug(f"Parsing with include directories: {include_dirs}")
