@@ -4,6 +4,7 @@ set(miral_include ${PROJECT_SOURCE_DIR}/include/miral)
 
 pkg_check_modules(YAML REQUIRED IMPORTED_TARGET yaml-cpp)
 pkg_check_modules(GIO REQUIRED IMPORTED_TARGET gio-2.0 gio-unix-2.0)
+pkg_check_modules(SYSTEMD REQUIRED IMPORTED_TARGET libsystemd)
 
 add_compile_definitions(MIR_LOG_COMPONENT_FALLBACK="miral" MIRAL_ENABLE_DEPRECATIONS=0)
 
@@ -161,6 +162,7 @@ add_library(miral-external OBJECT
     locate_pointer.cpp                  ${miral_include}/miral/locate_pointer.h
     logging_config.cpp                  ${miral_include}/miral/logging_config.h
     touch_emulator.cpp                  ${miral_include}/miral/touch_emulator.h
+    systemd_integration.cpp             ${miral_include}/miral/systemd_integration.h
 )
 
 add_library(miral SHARED
@@ -203,6 +205,7 @@ target_link_libraries(miral-external
         mirserver
         protocols
         PkgConfig::FREETYPE
+        PkgConfig::SYSTEMD
 )
 
 target_link_libraries(miral

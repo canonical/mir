@@ -43,6 +43,7 @@
 #include <miral/magnifier.h>
 #include <miral/cursor_scale.h>
 #include <miral/touch_emulator.h>
+#include <miral/systemd_integration.h>
 #include <mir/log.h>
 
 #include <xkbcommon/xkbcommon-keysyms.h>
@@ -429,5 +430,6 @@ int main(int argc, char const* argv[])
             BasicApplicationSwitcher{},
             touch_emulator,
             AppendKeyboardEventFilter{toggle_touch_emulator_filter},
+            SystemdIntegration{},
         });
 }
