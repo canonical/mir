@@ -25,6 +25,8 @@ Run the [Start Release](https://github.com/canonical/mir/actions/workflows/start
 
 This workflow prepares the release candidate across git, packaging and GitHub.
 If the new release is started from `main` without a custom `sha`, the next development release will also be bootstrapped on `main`.
+The workflows require a `READTHEDOCS_TOKEN` GitHub Actions secret with administrator access to the
+`canonical-mir-documentation` Read the Docs project.
 
 Each minor series has one release notes page, `doc/sphinx/release-notes/X.Y.md`, listed in `doc/sphinx/release-notes/index.md`.
 Start Release marks the `X.Y` page and its index entry as a release candidate, and fails if either is missing.
@@ -37,16 +39,12 @@ After it completes, verify:
 1. A `vX.Y.Z-rc` tag exists.
 1. The release PR was created when run from `main`, with a comment containing the GitHub-generated release notes.
 
-For a new minor series, publish the `release/X.Y` documentation on Read the Docs.
-The release notes index on `main` links to the series page in the `X.Y` documentation version,
-but Read the Docs does not activate new branches automatically:
-
-1. In the Mir project on Read the Docs, open the **Versions** list.
-1. Edit the `release/X.Y` version, select **Active**, set its slug to `X.Y`, and save. This starts a build.
-1. When the build finishes, open the published documentation for `main`
-   and check that the `Mir X.Y` link in the release notes index opens the series page.
-
-For a patch release, the `X.Y` version is already active and rebuilds on every push to `release/X.Y`.
+For a new minor series, Start Release waits for Read the Docs to discover the branch,
+then activates it with slug `X.Y` and private access. Existing `X.Y` versions are left unchanged,
+including for patch releases. The new documentation requires Read the Docs access until the minor release is finalized.
+If Read the Docs configuration fails, the release branch and RC tag have already been pushed.
+Correct the version settings in Read the Docs and complete the remaining workflow steps manually;
+do not rerun Start Release without first accounting for the existing branch and tag.
 
 The release PR should have minimal changes on top of `main`,
 but if bugs or features are deemed to fit the release, they can be cherry-picked into the release branch.
@@ -70,6 +68,12 @@ After RC testing passes, run [Finalize Release](https://github.com/canonical/mir
 - `release_branch` (required): release branch name, for example `release/2.26`
 
 This workflow finalizes the release across git, packaging and GitHub, creating the GitHub release for `vX.Y.Z`.
+For a minor release (`X.Y.0`), it also makes the `X.Y` documentation public and the default,
+and hides the previous minor version without deactivating it.
+Patch releases do not change Read the Docs version settings.
+If Read the Docs configuration fails after the GitHub release is created, correct the settings
+in the Read the Docs dashboard: make `X.Y` public and the default, then hide the previous minor version.
+Do not rerun Finalize Release merely to repair those settings: it has already created the release tag.
 
 After it completes, verify:
 

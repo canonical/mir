@@ -52,6 +52,15 @@ jobs:
             exit 1
           fi
 
+      - name: Check Read the Docs credentials
+        env:
+          READTHEDOCS_TOKEN: ${{ secrets.READTHEDOCS_TOKEN }}
+        run: |
+          if [[ -z "$READTHEDOCS_TOKEN" ]]; then
+            echo "READTHEDOCS_TOKEN secret is required" >&2
+            exit 1
+          fi
+
       - name: Update CMake version
         run: |
           sed --in-place -E "s/(VERSION\s+)[0-9]+\.[0-9]+\.[0-9]+/\1${INPUTS_VERSION}/" CMakeLists.txt
@@ -149,6 +158,69 @@ jobs:
           git commit --message "Begin Release Candidate for ${INPUTS_VERSION} release"
           git tag --annotate "v${INPUTS_VERSION}-rc" --message "Begin Release Candidate for ${INPUTS_VERSION} release"
           git push --tags origin "HEAD:refs/heads/${RELEASE_BRANCH}"
+
+      - name: Configure Read the Docs version
+        env:
+          READTHEDOCS_TOKEN: ${{ secrets.READTHEDOCS_TOKEN }}
+          RELEASE_BRANCH: ${{ steps.version.outputs.release_branch }}
+        run: |
+          api="https://app.readthedocs.com/api/v3/projects/canonical-mir-documentation"
+          series="${INPUTS_VERSION%.*}"
+
+          # Branch discovery follows the push asynchronously.
+          for attempt in {1..31}; do
+            offset=0
+            matches='[]'
+            while :; do
+              page=$(curl --fail-with-body --silent --show-error --max-time 30 \
+                --get --data-urlencode "verbose_name=${RELEASE_BRANCH}" \
+                --data-urlencode "limit=100" --data-urlencode "offset=${offset}" \
+                --header "Authorization: Token ${READTHEDOCS_TOKEN}" "${api}/versions/")
+              matches=$(jq --argjson matches "$matches" --arg branch "$RELEASE_BRANCH" \
+                '$matches + [.results[] | select(.type == "branch" and .verbose_name == $branch)]' <<< "$page")
+              if [[ $(jq -r '.next // empty' <<< "$page") == "" ]]; then
+                break
+              fi
+              count=$(jq '.results | length' <<< "$page")
+              if (( count == 0 )); then
+                echo "Read the Docs returned an empty page with a next page" >&2
+                exit 1
+              fi
+              offset=$((offset + count))
+            done
+
+            count=$(jq 'length' <<< "$matches")
+            if (( count > 1 )); then
+              echo "Multiple Read the Docs versions found for ${RELEASE_BRANCH}" >&2
+              exit 1
+            elif (( count == 1 )); then
+              break
+            elif (( attempt == 31 )); then
+              echo "Read the Docs did not discover ${RELEASE_BRANCH} after 5 minutes" >&2
+              exit 1
+            fi
+            sleep 10
+          done
+
+          slug=$(jq -r '.[0].slug' <<< "$matches")
+          if [[ "$slug" == "$series" ]]; then
+            echo "Read the Docs version ${series} already exists; leaving it unchanged"
+            exit 0
+          fi
+
+          curl --fail-with-body --silent --show-error --max-time 30 --request PATCH \
+            --header "Authorization: Token ${READTHEDOCS_TOKEN}" \
+            --header "Content-Type: application/json" \
+            --data "$(jq -nc --arg slug "$series" '{slug: $slug, active: true, privacy_level: "private"}')" \
+            "${api}/versions/${slug}/"
+          version=$(curl --fail-with-body --silent --show-error --max-time 30 \
+            --header "Authorization: Token ${READTHEDOCS_TOKEN}" "${api}/versions/${series}/")
+          if ! jq -e --arg branch "$RELEASE_BRANCH" \
+            '.active == true and .privacy_level == "private" and .type == "branch" and .verbose_name == $branch' \
+            <<< "$version" > /dev/null; then
+            echo "Read the Docs version ${series} was not activated as private" >&2
+            exit 1
+          fi
 
       - name: Open pull request into main
         if: github.ref == env.MAIN_REF
