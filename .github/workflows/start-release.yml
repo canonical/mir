@@ -166,54 +166,58 @@ jobs:
         run: |
           api="https://app.readthedocs.com/api/v3/projects/canonical-mir-documentation"
           series="${INPUTS_VERSION%.*}"
+          version_file="${RUNNER_TEMP}/readthedocs-version.json"
 
+          get_version() {
+            local status
+            status=$(curl --silent --show-error --max-time 30 \
+              --header "Authorization: Token ${READTHEDOCS_TOKEN}" \
+              --output "$version_file" --write-out '%{http_code}' "${api}/versions/$1/") || return 1
+            case "$status" in
+              200) return 0 ;;
+              404) return 4 ;;
+              *)
+                echo "Read the Docs version $1 lookup failed with HTTP ${status}" >&2
+                cat "$version_file" >&2
+                return 1 ;;
+            esac
+          }
+
+          if get_version "$series"; then
+            echo "Read the Docs version ${series} already exists; leaving it unchanged"
+            exit 0
+          else
+            status=$?
+            if (( status != 4 )); then exit "$status"; fi
+          fi
+
+          sync=$(curl --fail-with-body --silent --show-error --max-time 30 --request POST \
+            --header "Authorization: Token ${READTHEDOCS_TOKEN}" "${api}/sync-versions/")
+          if ! jq -e '.triggered == true' <<< "$sync" > /dev/null; then
+            echo "Read the Docs did not start syncing versions" >&2
+            exit 1
+          fi
+
+          # Read the Docs replaces the slash in a branch's default slug with a dash.
+          slug="release-${series}"
           for attempt in {1..13}; do
-            offset=0
-            matches='[]'
-            while :; do
-              page=$(curl --fail-with-body --silent --show-error --max-time 30 \
-                --get --data-urlencode "verbose_name=${RELEASE_BRANCH}" \
-                --data-urlencode "limit=100" --data-urlencode "offset=${offset}" \
-                --header "Authorization: Token ${READTHEDOCS_TOKEN}" "${api}/versions/")
-              matches=$(jq --argjson matches "$matches" --arg branch "$RELEASE_BRANCH" \
-                '$matches + [.results[] | select(.type == "branch" and .verbose_name == $branch)]' <<< "$page")
-              if [[ $(jq -r '.next // empty' <<< "$page") == "" ]]; then
-                break
-              fi
-              count=$(jq '.results | length' <<< "$page")
-              if (( count == 0 )); then
-                echo "Read the Docs returned an empty page with a next page" >&2
-                exit 1
-              fi
-              offset=$((offset + count))
-            done
-
-            count=$(jq 'length' <<< "$matches")
-            if (( count > 1 )); then
-              echo "Multiple Read the Docs versions found for ${RELEASE_BRANCH}" >&2
-              exit 1
-            elif (( count == 1 )); then
+            if get_version "$slug"; then
               break
-            elif (( attempt == 13 )); then
+            else
+              status=$?
+              if (( status != 4 )); then exit "$status"; fi
+            fi
+            if (( attempt == 13 )); then
               echo "Read the Docs did not discover ${RELEASE_BRANCH} within 60 seconds of syncing" >&2
               exit 1
-            fi
-            if (( attempt == 1 )); then
-              # Sync is asynchronous; wait briefly for the new branch to appear.
-              sync=$(curl --fail-with-body --silent --show-error --max-time 30 --request POST \
-                --header "Authorization: Token ${READTHEDOCS_TOKEN}" "${api}/sync-versions/")
-              if ! jq -e '.triggered == true' <<< "$sync" > /dev/null; then
-                echo "Read the Docs did not start syncing versions" >&2
-                exit 1
-              fi
             fi
             sleep 5
           done
 
-          slug=$(jq -r '.[0].slug' <<< "$matches")
-          if [[ "$slug" == "$series" ]]; then
-            echo "Read the Docs version ${series} already exists; leaving it unchanged"
-            exit 0
+          if ! jq -e --arg branch "$RELEASE_BRANCH" \
+            '.type == "branch" and .verbose_name == $branch' "$version_file" > /dev/null; then
+            echo "Read the Docs version ${slug} does not match ${RELEASE_BRANCH}" >&2
+            exit 1
           fi
 
           curl --fail-with-body --silent --show-error --max-time 30 --request PATCH \
