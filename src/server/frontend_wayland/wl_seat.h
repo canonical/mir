@@ -70,7 +70,6 @@ public:
 private:
     wayland::Weak<WlPointer> wl_pointer;
     wayland::Weak<WlDataDevice> wl_data_device;
-    bool dispatching_drag{false};
 };
 
 class WlSeat : public wayland::Seat::Global

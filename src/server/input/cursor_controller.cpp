@@ -278,9 +278,14 @@ void mir::input::CursorController::pointer_unusable()
     change_visibility([](State& state) { state.usable = false; });
 }
 
-void mir::input::CursorController::set_hidden(bool hide)
+void mir::input::CursorController::hide()
 {
-    change_visibility([hide](State& state) { state.hidden = hide; });
+    change_visibility([](State& state) { state.hidden = true; });
+}
+
+void mir::input::CursorController::show()
+{
+    change_visibility([](State& state) { state.hidden = false; });
 }
 
 void mi::CursorController::change_visibility(std::function<void(State&)> const& change)

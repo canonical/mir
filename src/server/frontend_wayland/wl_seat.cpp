@@ -463,7 +463,6 @@ void mf::PointerEventDispatcher::event(std::shared_ptr<MirPointerEvent const> co
 void mf::PointerEventDispatcher::start_dispatch_to_data_device(WlDataDevice* wl_data_device)
 {
     this->wl_data_device = wayland::Weak<WlDataDevice>{wl_data_device};
-    dispatching_drag = true;
 
     if (wl_pointer)
     {
@@ -473,8 +472,7 @@ void mf::PointerEventDispatcher::start_dispatch_to_data_device(WlDataDevice* wl_
 
 void mf::PointerEventDispatcher::stop_dispatch_to_data_device()
 {
-    if (dispatching_drag && wl_pointer)
+    if (wl_data_device && wl_pointer)
         wl_pointer.value().end_drag();
-    dispatching_drag = false;
     wl_data_device = wayland::Weak<WlDataDevice>{};
 }

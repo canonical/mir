@@ -66,10 +66,8 @@ public:
 
     void pointer_unusable() override;
 
-    // Hides (or stops hiding) the cursor independently of whether a pointing device is attached.
-    // The cursor is visible only while it is usable and not hidden. Attaching the first pointing
-    // device clears the hidden state.
-    void set_hidden(bool hide);
+    void hide();
+    void show();
 
     void image_set_to(std::shared_ptr<graphics::CursorImage> new_image) override;
 
