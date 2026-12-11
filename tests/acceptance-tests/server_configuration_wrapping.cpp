@@ -15,6 +15,7 @@
  */
 
 #include <mir/input/cursor_observer_multiplexer.h>
+#include <mir/frontend/session_credentials.h>
 #include <mir/shell/shell_wrapper.h>
 #include <mir/shell/surface_stack_wrapper.h>
 
@@ -24,9 +25,12 @@
 #include <mir_test_framework/headless_test.h>
 
 #include <mir_test_framework/executable_path.h>
+#include <mir/test/doubles/mock_window_manager.h>
 
 #include <gtest/gtest.h>
 #include <gmock/gmock.h>
+
+#include <unistd.h>
 
 namespace mi = mir::input;
 namespace ms = mir::scene;
@@ -37,6 +41,10 @@ using namespace testing;
 
 namespace
 {
+struct WindowManagerConfiguration : mtf::HeadlessTest
+{
+};
+
 struct MyShell : msh::ShellWrapper
 {
     using msh::ShellWrapper::ShellWrapper;
@@ -133,6 +141,35 @@ struct ServerConfigurationRepeatedWrapping : mir_test_framework::HeadlessTest
 
     std::shared_ptr<msh::Shell> shell;
 };
+}
+
+TEST_F(WindowManagerConfiguration, requires_explicit_window_manager)
+{
+    server.set_window_manager_builder({});
+    server.apply_settings();
+
+    EXPECT_THAT(
+        [&] { server.the_shell(); },
+        ThrowsMessage<std::logic_error>(StrEq("A window manager must be explicitly configured")));
+}
+
+TEST_F(WindowManagerConfiguration, uses_explicit_window_manager)
+{
+    auto const window_manager = std::make_shared<NiceMock<mir::test::doubles::MockWindowManager>>();
+    server.set_window_manager_builder(
+        [window_manager](msh::FocusController* focus_controller)
+        {
+            EXPECT_THAT(focus_controller, NotNull());
+            return window_manager;
+        });
+    server.apply_settings();
+    auto const shell = server.the_shell();
+
+    EXPECT_CALL(*window_manager, add_session(_));
+    auto const session = shell->open_session(mir::frontend::SessionCredentials{getpid()}, mir::Fd{}, "Test session");
+
+    EXPECT_CALL(*window_manager, remove_session(session));
+    shell->close_session(session);
 }
 
 TEST_F(ServerConfigurationWrapping, shell_is_of_wrapper_type)

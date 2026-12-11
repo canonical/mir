@@ -67,38 +67,27 @@ jobs:
           git_commit_gpgsign: true
           git_tag_gpgsign: true
 
+      - name: Find previous release tag
+        id: previous_tag
+        run: |
+          PREVIOUS_TAG=$(git describe --abbrev=0 --match='v[0-9]*.[0-9]*.[0-9]*' --exclude="*-rc" --exclude="*-dev" "${INPUTS_SHA}")
+          echo "tag=$PREVIOUS_TAG" | tee --append "$GITHUB_OUTPUT"
+
       - name: Add a Debian changelog entry
         env:
           DEBFULLNAME: ${{ steps.gpg.outputs.name }}
           DEBEMAIL: ${{ steps.gpg.outputs.email }}
+          PREVIOUS_TAG: ${{ steps.previous_tag.outputs.tag }}
         run: |
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends devscripts
 
+          template=$(git show "${GITHUB_SHA}:.github/workflows/render-release-changelog.sh" | bash -s -- "${INPUTS_VERSION}" "${PREVIOUS_TAG}")
           debchange --newversion "${INPUTS_VERSION}" "Begin Release Candidate for ${INPUTS_VERSION} release"
-          awk --include=inplace -v version="${INPUTS_VERSION}" '
-            BEGIN {
-              while ((getline line < "debian/changelog") > 0) {
-                if (match(line, /^[[:space:]]+- ([[:alnum:]]+) ABI (unchanged at|bumped to) ([0-9]+)$/, abi_fields) &&
-                    !(abi_fields[1] in abi_versions)) {
-                  abi_versions[abi_fields[1]] = abi_fields[3]
-                }
-              }
-              close("debian/changelog")
-            }
+          CHANGELOG_TEMPLATE="$template" awk --include=inplace -v version="${INPUTS_VERSION}" '
             { print }
             !inserted && $0 == "  * Begin Release Candidate for " version " release" {
-              print ""
-              while ((getline line < ".github/workflows/changelog-template") > 0) {
-                gsub(/X\.YY\.Z/, version, line)
-                if (match(line, /^      - ([[:alnum:]]+) ABI /, abi_fields) &&
-                    abi_fields[1] in abi_versions) {
-                  sub(/(unchanged at|bumped to) <version>/,
-                      "unchanged at " abi_versions[abi_fields[1]], line)
-                }
-                print line
-              }
-              close(".github/workflows/changelog-template")
+              print "\n" ENVIRON["CHANGELOG_TEMPLATE"]
               inserted = 1
             }
           ' debian/changelog
@@ -152,13 +141,6 @@ jobs:
             END { if (!found) exit 1 }
           ' doc/sphinx/release-notes/index.md
           git add doc/sphinx/release-notes/index.md "$PAGE"
-
-      - name: Find previous release tag
-        id: previous_tag
-        run: |
-          # Get the most recent tag excluding -rc and -dev tags
-          PREVIOUS_TAG=$(git describe --abbrev=0 --exclude="*-rc" --exclude="*-dev" "${INPUTS_SHA}" 2>/dev/null || echo "")
-          echo "tag=$PREVIOUS_TAG" | tee --append "$GITHUB_OUTPUT"
 
       - name: Tag and push the Release Candidate
         env:

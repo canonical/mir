@@ -23,8 +23,9 @@
 #include <mir/fd.h>
 #include <mir/synchronised.h>
 
-#include <memory>
 #include <future>
+#include <memory>
+#include <optional>
 #include <vector>
 
 namespace mir
@@ -49,13 +50,20 @@ public:
     auto plane_capabilities() const -> std::shared_ptr<CrtcPlaneCapabilities const> override;
 
     void reset() override;
-    void configure(geometry::Displacement fb_offset, size_t kms_mode_index) override;
+    void configure(
+        geometry::Displacement fb_offset,
+        size_t kms_mode_index,
+        kms::DRMModeCrtcUPtr crtc,
+        kms::DRMModePlaneUPtr plane) override;
     geometry::Size size() const override;
     unsigned max_refresh_rate() const override;
 
     bool set_crtc(FBHandle const& fb) override;
     bool has_crtc_mismatch() override;
     void clear_crtc() override;
+    std::optional<uint32_t> current_crtc_id() const override;
+    std::optional<uint32_t> current_plane_id() const override;
+    size_t current_mode_index() const override;
     bool page_flip(PresentationState const& state) override;
     bool test_presentation(PresentationState const& state) override;
 
@@ -87,13 +95,18 @@ private:
         std::unique_ptr<kms::ObjectProperties> crtc_props;
         std::unique_ptr<kms::ObjectProperties> plane_props;
         std::unique_ptr<kms::ObjectProperties> connector_props;
-        std::vector<PlaneId> current_overlays;
+        // Holds each enabled overlay's framebuffer until a commit disables the overlay
+        std::vector<ClientPlaneAssignment> current_overlays;
+        bool using_saved_crtc;
     };
 
-    bool ensure_crtc(Configuration& to_update);
+    void update_plane_capabilities(Configuration& conf);
     void add_primary_properties(AtomicUpdate& update, Configuration const& conf, FBHandle const& fb) const;
     auto try_add_plane_presentation_properties(
         AtomicUpdate& update, Configuration const& conf, PresentationState const& state) const -> bool;
+    /// Returns 0 on success, or a negative errno from the overlay property query or the atomic commit.
+    auto commit_disabling_overlays(AtomicUpdate& update, Configuration& conf) -> int;
+    auto try_retire_overlays(Configuration& conf) -> bool;
     void restore_saved_crtc();
 
     mir::Fd const drm_fd_;
@@ -102,7 +115,6 @@ private:
 
     mir::Synchronised<Configuration> configuration;
     drmModeCrtc saved_crtc;
-    bool using_saved_crtc;
     std::atomic<bool> cursor_image_set{false};
 };
 

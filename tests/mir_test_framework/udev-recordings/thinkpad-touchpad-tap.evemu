@@ -1,0 +1,18 @@
+# device /dev/input/event6
+# Hand-authored events in the format recorded by
+#   umockdev-record --evemu-events /dev/input/event6=FILE -- sleep 10
+# for the device in thinkpad-touchpad.umockdev
+# One finger tapping briefly without moving
+E: 0.000000 0003 002f 0000  # EV_ABS / ABS_MT_SLOT         0
+E: 0.000000 0003 0039 0001  # EV_ABS / ABS_MT_TRACKING_ID  1
+E: 0.000000 0003 0035 0600  # EV_ABS / ABS_MT_POSITION_X   600
+E: 0.000000 0003 0036 0400  # EV_ABS / ABS_MT_POSITION_Y   400
+E: 0.000000 0001 014a 0001  # EV_KEY / BTN_TOUCH           1
+E: 0.000000 0001 0145 0001  # EV_KEY / BTN_TOOL_FINGER     1
+E: 0.000000 0003 0000 0600  # EV_ABS / ABS_X               600
+E: 0.000000 0003 0001 0400  # EV_ABS / ABS_Y               400
+E: 0.000000 0000 0000 0000  # ------------ SYN_REPORT (0) ----------
+E: 0.050000 0003 0039 -001  # EV_ABS / ABS_MT_TRACKING_ID  -1
+E: 0.050000 0001 014a 0000  # EV_KEY / BTN_TOUCH           0
+E: 0.050000 0001 0145 0000  # EV_KEY / BTN_TOOL_FINGER     0
+E: 0.050000 0000 0000 0000  # ------------ SYN_REPORT (0) ----------

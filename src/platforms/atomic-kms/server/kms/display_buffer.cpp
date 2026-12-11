@@ -68,7 +68,9 @@ mga::DisplaySink::DisplaySink(
     std::shared_ptr<KMSOutput> output,
     geom::Rectangle const& area,
     glm::mat2 const& transformation,
-    std::shared_ptr<GbmQuirks> const& gbm_quirks)
+    std::shared_ptr<GbmQuirks> const& gbm_quirks,
+    size_t kms_mode_index,
+    CrtcAssignment assignment)
     : DmaBufDisplayAllocator(gbm, drm_fd),
       gbm{std::move(gbm)},
       listener(listener),
@@ -80,6 +82,12 @@ mga::DisplaySink::DisplaySink(
       gbm_quirks{gbm_quirks},
       bypass_option{bypass_option}
 {
+    this->output->configure(
+        {0, 0},
+        kms_mode_index,
+        std::move(assignment.crtc),
+        std::move(assignment.plane));
+
     listener->report_successful_setup_of_native_resources();
 
     if (this->output->has_crtc_mismatch())
@@ -210,6 +218,11 @@ auto promotable_plane(
     return find_legal_overlay_plane(capabilities, format_modifier);
 }
 
+auto has_explicit_modifier(uint64_t modifier) -> bool
+{
+    return modifier != DRM_FORMAT_MOD_INVALID;
+}
+
 auto is_overlay_eligible(mg::Renderable const& renderable, mga::CrtcPlaneCapabilities const& capabilities) -> bool
 {
     if (!is_directly_scannable(renderable))
@@ -225,9 +238,9 @@ auto is_overlay_eligible(mg::Renderable const& renderable, mga::CrtcPlaneCapabil
         return false;
     }
 
-    auto const modifier = dmabuf->modifier();
-    return modifier && *modifier != DRM_FORMAT_MOD_INVALID &&
-        promotable_plane(capabilities, mga::FormatModifier{dmabuf->format(), *modifier}, dmabuf->layout()) &&
+    auto const modifier = dmabuf->modifier().value_or(DRM_FORMAT_MOD_INVALID);
+    return has_explicit_modifier(modifier) &&
+        promotable_plane(capabilities, mga::FormatModifier{dmabuf->format(), modifier}, dmabuf->layout()) &&
         renderable.src_bounds() == geom::RectangleD{{0, 0}, dmabuf->size()} &&
         renderable.screen_position().size == dmabuf->size();
 }
@@ -327,7 +340,7 @@ auto select_direct_candidate(
     {
         auto const& candidate_bounds = transformed_bounds[candidate_index];
         if (!candidate_bounds || candidate_bounds->size.width.as_int() <= 0 ||
-            candidate_bounds->size.height.as_int() <= 0 || !sink_area.contains(*candidate_bounds))
+            candidate_bounds->size.height.as_int() <= 0 || !sink_area.overlaps(*candidate_bounds))
             continue;
 
         auto const& renderable = renderables[candidate_index];
@@ -424,8 +437,13 @@ auto mga::DisplaySink::plan_presentation(std::vector<std::shared_ptr<Renderable>
     {
         return std::nullopt;
     }
+    if (needs_set_crtc || !output_maps_1_to_1_to_crtc())
+    {
+        return std::nullopt;
+    }
+
     auto const plane_capabilities = output->plane_capabilities();
-    if (!output_maps_1_to_1_to_crtc() || !plane_capabilities)
+    if (!plane_capabilities)
     {
         return std::nullopt;
     }
@@ -497,7 +515,8 @@ bool mga::DisplaySink::post()
              */
             presentation_succeeded = set_crtc(scheduled_state->primary());
             // SetCrtc is immediate, so the FB is now visible and we have nothing pending
-            needs_set_crtc = false;
+            if (presentation_succeeded)
+                needs_set_crtc = false;
         }
         else
         {
@@ -541,6 +560,11 @@ void mga::DisplaySink::schedule_set_crtc()
 auto mga::DisplaySink::drm_fd() const -> mir::Fd
 {
     return mir::Fd{mir::IntOwnedFd{output->drm_fd()}};
+}
+
+auto mga::DisplaySink::connector_id() const -> uint32_t
+{
+    return output->id();
 }
 
 auto mga::DisplaySink::gbm_device() const -> std::shared_ptr<struct gbm_device>
@@ -721,6 +745,15 @@ auto mga::DmaBufDisplayAllocator::framebuffer_for(std::shared_ptr<DMABufBuffer> 
 
     buffer->on_consumed();
 
+    auto const modifier = buffer->modifier().value_or(DRM_FORMAT_MOD_INVALID);
+    if (has_explicit_modifier(modifier))
+    {
+        return std::make_unique<DirectScanoutFramebuffer>(
+            std::move(fb_id),
+            buffer->size(),
+            mga::FormatModifier{buffer->format(), modifier},
+            buffer->layout());
+    }
     return std::make_unique<AtomicKmsFbHandle>(fb_id, buffer->size());
 }
 

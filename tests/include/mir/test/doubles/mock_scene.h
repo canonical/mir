@@ -36,7 +36,11 @@ public:
             .WillByDefault(testing::Return(compositor::SceneElementSequence{}));
     }
 
-    MOCK_METHOD(compositor::SceneElementSequence, scene_elements_for, (compositor::CompositorID), (override));
+    MOCK_METHOD(
+        compositor::SceneElementSequence,
+        scene_elements_for,
+        (compositor::CompositorID),
+        (override));
     MOCK_METHOD(void, register_compositor, (compositor::CompositorID), (override));
     MOCK_METHOD(void, unregister_compositor, (compositor::CompositorID), (override));
 

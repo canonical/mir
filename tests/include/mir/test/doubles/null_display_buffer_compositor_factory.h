@@ -37,12 +37,13 @@ public:
     {
         struct NullDisplayBufferCompositor : compositor::DisplayBufferCompositor
         {
-            bool composite(compositor::SceneElementSequence&&, compositor::CompositionMode) override
+            auto composite(compositor::SceneElementSequence&&, compositor::CompositionMode)
+                -> std::pair<bool, compositor::ContentStatus> override
             {
                 // yield() is needed to ensure reasonable runtime under
                 // valgrind for some tests
                 std::this_thread::yield();
-                return true;
+                return {true, compositor::ContentStatus::LatestContentComposited};
             }
         };
 
