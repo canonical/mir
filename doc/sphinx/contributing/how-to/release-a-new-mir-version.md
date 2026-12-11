@@ -39,7 +39,7 @@ After it completes, verify:
 1. A `vX.Y.Z-rc` tag exists.
 1. The release PR was created when run from `main`, with a comment containing the GitHub-generated release notes.
 
-For a new minor series, Start Release waits for Read the Docs to discover the branch,
+For a new minor series, Start Release requests a Read the Docs version sync if the branch has not yet been discovered,
 then activates it with slug `X.Y` and private access. Existing `X.Y` versions are left unchanged,
 including for patch releases. The new documentation requires Read the Docs access until the minor release is finalized.
 If Read the Docs configuration fails, the release branch and RC tag have already been pushed.

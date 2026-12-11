@@ -167,8 +167,7 @@ jobs:
           api="https://app.readthedocs.com/api/v3/projects/canonical-mir-documentation"
           series="${INPUTS_VERSION%.*}"
 
-          # Branch discovery follows the push asynchronously.
-          for attempt in {1..31}; do
+          for attempt in {1..13}; do
             offset=0
             matches='[]'
             while :; do
@@ -195,11 +194,20 @@ jobs:
               exit 1
             elif (( count == 1 )); then
               break
-            elif (( attempt == 31 )); then
-              echo "Read the Docs did not discover ${RELEASE_BRANCH} after 5 minutes" >&2
+            elif (( attempt == 13 )); then
+              echo "Read the Docs did not discover ${RELEASE_BRANCH} within 60 seconds of syncing" >&2
               exit 1
             fi
-            sleep 10
+            if (( attempt == 1 )); then
+              # Sync is asynchronous; wait briefly for the new branch to appear.
+              sync=$(curl --fail-with-body --silent --show-error --max-time 30 --request POST \
+                --header "Authorization: Token ${READTHEDOCS_TOKEN}" "${api}/sync-versions/")
+              if ! jq -e '.triggered == true' <<< "$sync" > /dev/null; then
+                echo "Read the Docs did not start syncing versions" >&2
+                exit 1
+              fi
+            fi
+            sleep 5
           done
 
           slug=$(jq -r '.[0].slug' <<< "$matches")
