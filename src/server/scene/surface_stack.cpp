@@ -59,6 +59,11 @@ public:
         return renderable_;
     }
 
+    auto state() const -> SceneElementState override
+    {
+        return SceneElementState::Latest;
+    }
+
     void rendered() override
     {
     }
@@ -111,7 +116,7 @@ ms::SurfaceStack::~SurfaceStack() noexcept(true)
     }
 }
 
-mc::SceneElementSequence ms::SurfaceStack::scene_elements_for(mc::CompositorID id)
+auto ms::SurfaceStack::scene_elements_for(mc::CompositorID id) -> mc::SceneElementSequence
 {
     RecursiveReadLock lg(guard);
 
@@ -122,14 +127,19 @@ mc::SceneElementSequence ms::SurfaceStack::scene_elements_for(mc::CompositorID i
         {
             if (surface_can_be_shown(surface) && surface->visible())
             {
-                for (auto& renderable : surface->generate_renderables(id))
+                auto [renderables, surface_state ] = surface->generate_renderables(id);
+                auto const state = surface_state == Surface::RenderableState::Latest ?
+                    mc::SceneElement::SceneElementState::Latest :
+                    mc::SceneElement::SceneElementState::NewerBufferAvailable;
+                for (auto& renderable : renderables)
                 {
                     elements.emplace_back(
                         std::make_shared<SurfaceSceneElement>(
                             surface->name(),
                             renderable,
                             rendering_trackers[surface.get()],
-                            id));
+                            id,
+                            state));
                 }
             }
         }

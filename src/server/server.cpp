@@ -510,13 +510,25 @@ auto mir::Server::get_activation_token() const -> std::string
     BOOST_THROW_EXCEPTION(std::logic_error("Cannot open connection when not running"));
 }
 
-void mir::Server::run_on_wayland_display(std::function<void(wl_display*)> const& functor)
+void mir::Server::run_on_wayland_thread(std::function<void()> const& functor)
 {
     if (auto const config = self->server_config)
     {
         std::dynamic_pointer_cast<mir::frontend::WaylandConnector>(config->the_wayland_connector())
             ->run_on_wayland_display(functor);
     }
+}
+
+auto mir::Server::scene_surface_for_wayland_surface(scene::Session const& session, frontend::WlObjectId id) const
+    -> std::shared_ptr<scene::Surface>
+{
+    if (auto const config = self->server_config)
+    {
+        return std::dynamic_pointer_cast<mir::frontend::WaylandConnector>(config->the_wayland_connector())
+            ->scene_surface_for(session, id);
+    }
+
+    return nullptr;
 }
 
 void mir::Server::add_wayland_extension(
@@ -570,7 +582,7 @@ FOREACH_OVERRIDE(MIR_SERVER_OVERRIDE)
 
 #undef MIR_SERVER_OVERRIDE
 
-void mir::Server::override_the_window_manager_builder(shell::WindowManagerBuilder const wmb)
+void mir::Server::set_window_manager_builder(shell::WindowManagerBuilder const wmb)
 {
     verify_setting_allowed(self->server_config);
     self->wmb = wmb;

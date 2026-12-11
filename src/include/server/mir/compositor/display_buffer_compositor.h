@@ -19,6 +19,8 @@
 
 #include <mir/compositor/scene.h>
 
+#include <utility>
+
 namespace mir
 {
 namespace compositor
@@ -33,19 +35,27 @@ enum class CompositionMode
     recovery,  ///< Render the visible scene through the renderer; client-buffer bypass and plane promotion are disabled
 };
 
+enum class ContentStatus
+{
+    HasPendingContent,       ///< A rendered element had a newer buffer available.
+    LatestContentComposited, ///< No rendered elements had newer buffers available.
+};
+
 class DisplayBufferCompositor
 {
 public:
     virtual ~DisplayBufferCompositor() = default;
 
     /**
-     * Returns true if any compositing happened, otherwise false.
+     * Returns whether any compositing happened and whether rendered elements have pending content.
+     * Occluded and off-screen elements do not contribute to the content status.
      *
      * In CompositionMode::recovery the implementation must render the visible
      * scene itself, without client-buffer bypass or plane promotion. The
      * hardware cursor plane is not affected.
      */
-    [[nodiscard]] virtual bool composite(SceneElementSequence&& scene_sequence, CompositionMode mode) = 0;
+    [[nodiscard]] virtual auto composite(SceneElementSequence&& scene_sequence, CompositionMode mode)
+        -> std::pair<bool, ContentStatus> = 0;
 
 protected:
     DisplayBufferCompositor() = default;

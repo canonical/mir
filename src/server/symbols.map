@@ -1,4 +1,4 @@
-MIR_SERVER_INTERNAL_2.32 {
+MIR_SERVER_INTERNAL_2.33 {
 global:
   extern "C++" {
     VTT?for?mir::DefaultServerConfiguration;
@@ -183,9 +183,9 @@ global:
     mir::Server::override_the_session_authorizer*;
     mir::Server::override_the_session_listener*;
     mir::Server::override_the_shell*;
-    mir::Server::override_the_window_manager_builder*;
     mir::Server::run*;
     mir::Server::run_on_wayland_display*;
+    mir::Server::scene_surface_for_wayland_surface*;
     mir::Server::set_command_line*;
     mir::Server::set_command_line_handler*;
     mir::Server::set_config_filename*;
@@ -194,6 +194,7 @@ global:
     mir::Server::set_the_decoration_strategy*;
     mir::Server::set_the_decoration_style*;
     mir::Server::set_wayland_extension_policy*;
+    mir::Server::set_window_manager_builder*;
     mir::Server::stop*;
     mir::Server::supported_pixel_formats*;
     mir::Server::the_accessibility_manager*;
@@ -723,7 +724,6 @@ global:
     mir::shell::AbstractShell::swap_z_order*;
     mir::shell::AccessibilityManager::?AccessibilityManager*;
     mir::shell::AccessibilityManager::mousekeys*;
-    mir::shell::DefaultWindowManager::handle_keyboard_event*;
     mir::shell::DisplayConfigurationController::?DisplayConfigurationController*;
     mir::shell::DisplayConfigurationController::DisplayConfigurationController*;
     mir::shell::DisplayConfigurationController::operator*;
@@ -788,10 +788,6 @@ global:
     mir::shell::SurfaceStackWrapper::send_to_back*;
     mir::shell::SurfaceStackWrapper::surface_at*;
     mir::shell::SurfaceStackWrapper::swap_z_order*;
-    mir::shell::SystemCompositorWindowManager::SystemCompositorWindowManager*;
-    mir::shell::SystemCompositorWindowManager::on_session_added*;
-    mir::shell::SystemCompositorWindowManager::on_session_ready*;
-    mir::shell::SystemCompositorWindowManager::on_session_removed*;
     mir::shell::TokenAuthority::Token::operator*;
     mir::shell::TokenAuthority::TokenAuthority*;
     mir::shell::TokenAuthority::get_bogus_token*;
@@ -1225,7 +1221,6 @@ global:
     non-virtual?thunk?to?mir::shell::AbstractShell::swap_z_order*;
     non-virtual?thunk?to?mir::shell::AccessibilityManager::?AccessibilityManager*;
     non-virtual?thunk?to?mir::shell::AccessibilityManager::mousekeys*;
-    non-virtual?thunk?to?mir::shell::DefaultWindowManager::handle_keyboard_event*;
     non-virtual?thunk?to?mir::shell::DisplayConfigurationController::?DisplayConfigurationController*;
     non-virtual?thunk?to?mir::shell::DisplayLayout::?DisplayLayout*;
     non-virtual?thunk?to?mir::shell::FocusController::?FocusController*;
@@ -1268,9 +1263,6 @@ global:
     non-virtual?thunk?to?mir::shell::SurfaceStackWrapper::send_to_back*;
     non-virtual?thunk?to?mir::shell::SurfaceStackWrapper::surface_at*;
     non-virtual?thunk?to?mir::shell::SurfaceStackWrapper::swap_z_order*;
-    non-virtual?thunk?to?mir::shell::SystemCompositorWindowManager::on_session_added*;
-    non-virtual?thunk?to?mir::shell::SystemCompositorWindowManager::on_session_ready*;
-    non-virtual?thunk?to?mir::shell::SystemCompositorWindowManager::on_session_removed*;
     non-virtual?thunk?to?mir::shell::WindowManager::?WindowManager*;
     non-virtual?thunk?to?mir::time::Alarm::?Alarm*;
     non-virtual?thunk?to?mir::time::AlarmFactory::?AlarmFactory*;
@@ -1389,7 +1381,6 @@ global:
     typeinfo?for?mir::scene::TextInputStateObserver;
     typeinfo?for?mir::shell::AbstractShell;
     typeinfo?for?mir::shell::AccessibilityManager;
-    typeinfo?for?mir::shell::DefaultWindowManager;
     typeinfo?for?mir::shell::DisplayConfigurationController;
     typeinfo?for?mir::shell::DisplayLayout;
     typeinfo?for?mir::shell::FocusController;
@@ -1411,7 +1402,6 @@ global:
     typeinfo?for?mir::shell::SurfaceSpecification;
     typeinfo?for?mir::shell::SurfaceStack;
     typeinfo?for?mir::shell::SurfaceStackWrapper;
-    typeinfo?for?mir::shell::SystemCompositorWindowManager;
     typeinfo?for?mir::shell::TokenAuthority::Token;
     typeinfo?for?mir::shell::TokenAuthority;
     typeinfo?for?mir::shell::WindowManager;
@@ -1585,7 +1575,6 @@ global:
     vtable?for?mir::scene::TextInputStateObserver;
     vtable?for?mir::shell::AbstractShell;
     vtable?for?mir::shell::AccessibilityManager;
-    vtable?for?mir::shell::DefaultWindowManager;
     vtable?for?mir::shell::DisplayConfigurationController;
     vtable?for?mir::shell::DisplayLayout;
     vtable?for?mir::shell::FocusController;
@@ -1603,7 +1592,6 @@ global:
     vtable?for?mir::shell::StickyKeysTransformer;
     vtable?for?mir::shell::SurfaceStack;
     vtable?for?mir::shell::SurfaceStackWrapper;
-    vtable?for?mir::shell::SystemCompositorWindowManager;
     vtable?for?mir::shell::WindowManager;
     vtable?for?mir::time::Alarm;
     vtable?for?mir::time::AlarmFactory;

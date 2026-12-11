@@ -26,11 +26,27 @@ Run the [Start Release](https://github.com/canonical/mir/actions/workflows/start
 This workflow prepares the release candidate across git, packaging and GitHub.
 If the new release is started from `main` without a custom `sha`, the next development release will also be bootstrapped on `main`.
 
+Each minor series has one release notes page, `doc/sphinx/release-notes/X.Y.md`, listed in `doc/sphinx/release-notes/index.md`.
+Start Release marks the `X.Y` page and its index entry as a release candidate, and fails if either is missing.
+When it bootstraps the next development release, it also creates the page and index entry for that series on `main`,
+so the page for a release already exists by the time you start it. Do not create these pages by hand.
+
 After it completes, verify:
 
 1. A `release/X.Y` branch exists and contains the RC changes.
 1. A `vX.Y.Z-rc` tag exists.
 1. The release PR was created when run from `main`, with a comment containing the GitHub-generated release notes.
+
+For a new minor series, publish the `release/X.Y` documentation on Read the Docs.
+The release notes index on `main` links to the series page in the `X.Y` documentation version,
+but Read the Docs does not activate new branches automatically:
+
+1. In the Mir project on Read the Docs, open the **Versions** list.
+1. Edit the `release/X.Y` version, select **Active**, set its slug to `X.Y`, and save. This starts a build.
+1. When the build finishes, open the published documentation for `main`
+   and check that the `Mir X.Y` link in the release notes index opens the series page.
+
+For a patch release, the `X.Y` version is already active and rebuilds on every push to `release/X.Y`.
 
 The release PR should have minimal changes on top of `main`,
 but if bugs or features are deemed to fit the release, they can be cherry-picked into the release branch.
@@ -59,12 +75,41 @@ After it completes, verify:
 
 1. Tag `vX.Y.Z` exists on the release branch tip.
 1. The GitHub release is published.
-1. The GitHub release body matches the release's documentation section, and the RPM changelog matches the Debian entry.
+1. The GitHub release body matches the documentation section plus the Full Changelog link, and the RPM changelog matches the Debian entry.
 
 ### Merge the release branch into `main`
 
-Finally, manually merge and push the release branch into `main`,
-resolving conflicts to ensure the correct ordering and dates in `debian/changelog` and `rpm/mir.spec`.
+The release PR always conflicts with `main` in `debian/changelog`, `rpm/mir.spec` and `doc/sphinx/release-notes/index.md`,
+because both branches add entries at the top of these files.
+The repository's merge driver (`tools/merge_release_entries.py`, registered in `.gitattributes`) resolves these conflicts,
+but GitHub doesn't run custom merge drivers, and `main` only accepts changes through the merge queue.
+Merge the release tag into a new branch from `main` locally, then land that branch through the merge queue:
+
+```sh
+git config --local include.path ../.gitconfig  # enable the merge driver
+git fetch --tags origin
+git switch --create merge-vX.Y.Z origin/main
+git merge --no-ff vX.Y.Z
+```
+
+1. Resolve any conflicts the merge driver leaves, and commit the merge.
+1. Push `merge-vX.Y.Z` and open a pull request into `main`.
+1. Add the pull request to the merge queue.
+   GitHub marks the release PR as merged once its commits reach `main`.
+
+Don't resolve the conflicts on `release/X.Y` instead, including with GitHub's **Update branch** button or web conflict editor.
+That merges `main` into `release/X.Y`, which puts the next series' development changes on the branch used for `X.Y.Z` patch releases,
+and every push to `release/X.Y` uploads a new build to `ppa:mir-team/rc`.
+
+After the merge, promote the release packages manually.
+Automatic promotion looks for the release tag on a direct parent of the merge commit on `main`.
+Here the direct parent is the tip of `merge-vX.Y.Z`, not the tagged release commit.
+
+1. On the [`ppa:mir-team/rc` copy packages page](https://launchpad.net/~mir-team/+archive/ubuntu/rc/+copy-packages),
+   select the final `X.Y.Z` packages for each target Ubuntu series.
+1. Choose `ppa:mir-team/release` as the destination, keep the same Ubuntu series, and select **Copy existing binaries**.
+1. Verify that the release packages are published in `ppa:mir-team/release` for each target series
+   and that the final release notes appear on Read the Docs.
 
 ### Back out a release
 

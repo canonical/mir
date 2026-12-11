@@ -265,6 +265,8 @@ public:
      * configurable interfaces for modifying shell
      *  @{ */
     virtual auto the_shell() -> std::shared_ptr<shell::Shell>;
+    /// Must be overridden to provide window management when using the default shell.
+    /// \throws std::logic_error if no window manager is configured.
     virtual auto the_window_manager_builder() -> shell::WindowManagerBuilder;
     virtual auto the_decoration_manager() -> std::shared_ptr<shell::decoration::Manager>;
     virtual std::shared_ptr<scene::SessionListener>     the_session_listener();

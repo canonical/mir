@@ -18,6 +18,7 @@ backends
 barebones
 basename
 Binutils
+blitter
 boolean
 BounceKeys
 Broadcom
@@ -62,6 +63,7 @@ dlopen
 dma
 dmabuf
 don'ts
+downcasts
 Doxygen
 DRM
 DRMFormat
@@ -73,6 +75,7 @@ EGLStream
 EGL_WL_bind_wayland_display
 eglinfo
 egmde
+Ellipsize
 enablement
 EndToEnd
 enum
@@ -115,6 +118,7 @@ href
 https
 IdleHub
 Igalia
+IMEs
 IMX
 initializer
 inlined
@@ -133,6 +137,7 @@ keybinds
 Keymap
 KHR
 kms
+LEDs
 libEGL
 libhybris
 libinput
@@ -201,6 +206,7 @@ preload
 preselects
 prober
 Protobuf
+ptyxis
 qtmir
 Qtmir
 radeon
@@ -247,6 +253,7 @@ subsurfaces
 swaybg
 swaylock
 sys
+syscall
 systemd
 testflinger
 Testflinger

@@ -19,6 +19,7 @@
 #include <mir/graphics/dmabuf_buffer.h>
 #include <mir/graphics/drm_formats.h>
 #include <mir/test/doubles/mock_blitter_rendering_provider.h>
+#include <mir/test/doubles/mock_dmabuf_buffer.h>
 #include <mir/test/doubles/mock_egl.h>
 #include <mir/test/doubles/mock_gl.h>
 #include <mir/test/doubles/mock_renderable.h>
@@ -62,26 +63,13 @@ MATCHER_P(IsSameBufferAs, buffer, "")
     return arg.get() == buffer.get();
 }
 
-class FakeDMABufBuffer : public mg::DMABufBuffer
-{
-public:
-    explicit FakeDMABufBuffer(geom::Size size) : size_{size} {}
-
-    auto format() const -> mg::DRMFormat override { return mg::DRMFormat{DRM_FORMAT_XRGB8888}; }
-    auto modifier() const -> std::optional<uint64_t> override { return std::nullopt; }
-    auto planes() const -> std::vector<PlaneDescriptor> const& override { return planes_; }
-    auto layout() const -> mg::gl::Texture::Layout override { return mg::gl::Texture::Layout::TopRowFirst; }
-    auto size() const -> geom::Size override { return size_; }
-
-private:
-    geom::Size const size_;
-    std::vector<PlaneDescriptor> const planes_;
-};
-
 class FakeMappableFB : public mg::CPUAddressableDisplayAllocator::MappableFB
 {
 public:
-    explicit FakeMappableFB(geom::Size size) : size_{size}, dmabuf{size} {}
+    explicit FakeMappableFB(geom::Size size) :
+        size_{size},
+        dmabuf{size, mg::DRMFormat{DRM_FORMAT_XRGB8888}, std::nullopt, mg::gl::Texture::Layout::TopRowFirst}
+    {}
 
     auto as_dmabuf() -> mg::DMABufBuffer const* override { return &dmabuf; }
     auto map_writeable() -> std::unique_ptr<mrs::Mapping<std::byte>> override { return nullptr; }
@@ -91,7 +79,7 @@ public:
 
 private:
     geom::Size const size_;
-    FakeDMABufBuffer const dmabuf;
+    mtd::StubDMABufBuffer const dmabuf;
 };
 
 class MockCPUAddressableDisplayAllocator : public mg::CPUAddressableDisplayAllocator

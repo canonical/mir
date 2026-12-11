@@ -30,9 +30,16 @@ namespace doubles
 class StubSceneElement : public compositor::SceneElement
 {
 public:
-    StubSceneElement(std::shared_ptr<graphics::Renderable> const& renderable)
-        : renderable_{renderable}
+    StubSceneElement(
+        std::shared_ptr<graphics::Renderable> const& renderable,
+        SceneElementState state = SceneElementState::Latest)
+        : renderable_{renderable}, state_{state}
     {
+    }
+
+    auto state() const -> SceneElementState override
+    {
+        return state_;
     }
 
     StubSceneElement()
@@ -55,6 +62,7 @@ public:
 
 private:
     std::shared_ptr<graphics::Renderable> const renderable_;
+    SceneElementState const state_;
 };
 
 }

@@ -108,7 +108,10 @@ std::shared_ptr<Process> fork_and_run_in_a_different_process(Callable&& main_fn,
     if (pid == 0)
     {
         main_fn();
-        exit(exit_fn());
+
+        // We use `_exit` here, rather than `exit`, to ensure that we don't run any global destructors.
+        // These might be depending on execution of threads that do not exist in the child process.
+        _exit(exit_fn());
     }
 
     return std::shared_ptr<Process>(new Process(pid));

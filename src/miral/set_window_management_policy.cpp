@@ -39,7 +39,7 @@ void miral::SetWindowManagementPolicy::operator()(mir::Server& server) const
 {
     server.add_configuration_option(trace_option, "Log trace message", mir::OptionType::null);
 
-    server.override_the_window_manager_builder([this, &server](msh::FocusController* focus_controller)
+    server.set_window_manager_builder([this, &server](msh::FocusController* focus_controller)
         -> std::shared_ptr<msh::WindowManager>
         {
             auto const display_layout = server.the_shell_display_layout();

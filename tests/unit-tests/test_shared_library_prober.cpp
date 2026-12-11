@@ -21,7 +21,9 @@
 #include <cstdlib>
 #include <cerrno>
 #include <unistd.h>
+#include <fstream>
 #include <unordered_map>
+#include <vector>
 
 #include <system_error>
 #include <gtest/gtest.h>
@@ -242,4 +244,66 @@ TEST_F(SharedLibraryProber, does_not_log_failure_on_success)
 
     // libthis-arch should always be loadable...
     EXPECT_TRUE(probing_map.at("libthis-arch.so"));
+}
+
+TEST_F(SharedLibraryProber, sorts_soname_suffixes_as_decimal)
+{
+    using namespace testing;
+
+    // Leading zeros must not switch parsing to octal (.so.08 / .so.09).
+    auto const path_07 = temporary_directory + "/libdemo.so.07";
+    auto const path_08 = temporary_directory + "/libdemo.so.08";
+    auto const path_09 = temporary_directory + "/libdemo.so.09";
+    { std::ofstream{path_07}; }
+    { std::ofstream{path_08}; }
+    { std::ofstream{path_09}; }
+
+    NiceMock<MockSharedLibraryProberReport> report;
+    std::vector<std::string> probed;
+
+    ON_CALL(report, loading_library(_))
+        .WillByDefault([&probed](auto const& filename)
+        {
+            probed.push_back(filename.filename().native());
+        });
+
+    mir::libraries_for_path(temporary_directory.c_str(), report);
+
+    EXPECT_THAT(probed, ElementsAre("libdemo.so.09", "libdemo.so.08", "libdemo.so.07"));
+
+    unlink(path_07.c_str());
+    unlink(path_08.c_str());
+    unlink(path_09.c_str());
+}
+
+TEST_F(SharedLibraryProber, breaks_equal_soname_version_ties_by_path)
+{
+    using namespace testing;
+
+    // Create 3 equal-version libs in non-monotonic order so readdir order
+    // cannot accidentally match descending pathname order.
+    auto const path_b = temporary_directory + "/libb.so.1";
+    auto const path_a = temporary_directory + "/liba.so.1";
+    auto const path_c = temporary_directory + "/libc.so.1";
+    { std::ofstream{path_b}; }
+    { std::ofstream{path_a}; }
+    { std::ofstream{path_c}; }
+
+    NiceMock<MockSharedLibraryProberReport> report;
+    std::vector<std::string> probed;
+
+    ON_CALL(report, loading_library(_))
+        .WillByDefault([&probed](auto const& filename)
+        {
+            probed.push_back(filename.filename().native());
+        });
+
+    mir::libraries_for_path(temporary_directory.c_str(), report);
+
+    // Same numeric version: lexicographically greater pathname first.
+    EXPECT_THAT(probed, ElementsAre("libc.so.1", "libb.so.1", "liba.so.1"));
+
+    unlink(path_b.c_str());
+    unlink(path_a.c_str());
+    unlink(path_c.c_str());
 }

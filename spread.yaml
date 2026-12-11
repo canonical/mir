@@ -1,6 +1,6 @@
 project: mir
 
-kill-timeout: 45m
+kill-timeout: 60m
 
 backends:
     lxd:

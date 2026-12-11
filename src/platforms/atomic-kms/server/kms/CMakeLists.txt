@@ -9,7 +9,8 @@ add_library(
   atomic_kms_output.h
   atomic_update.cpp
   atomic_update.h
-  bypass.cpp
+  crtc_assignment.cpp
+  crtc_assignment.h
   cursor.cpp
   display.cpp
   display_buffer.cpp

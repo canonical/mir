@@ -210,7 +210,7 @@ struct UserDisplayConfigurationOutput
     MirOrientation& orientation;
     float& scale;
     MirFormFactor& form_factor;
-    MirSubpixelArrangement& subpixel_arrangement;
+    MirSubpixelArrangement const& subpixel_arrangement;
     GammaCurves& gamma;
     MirOutputGammaSupported const& gamma_supported;
     std::optional<geometry::Size>& custom_logical_size;
