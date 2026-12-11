@@ -21,6 +21,7 @@
 #include <mir/graphics/drm_formats.h>
 #include <mir/graphics/kms_framebuffer.h>
 #include <mir/test/doubles/mock_blitter_rendering_provider.h>
+#include <mir/test/doubles/mock_dmabuf_buffer.h>
 #include <mir/test/doubles/mock_egl.h>
 #include <mir/test/doubles/mock_gl.h>
 
@@ -50,28 +51,12 @@ auto const surfaceless_display{reinterpret_cast<EGLDisplay>(0x5e7f)};
 auto const other_context{reinterpret_cast<EGLContext>(0x07e4)};
 geom::Size const default_output_size{640, 480};
 
-class FakeDMABufBuffer : public mg::DMABufBuffer
-{
-public:
-    explicit FakeDMABufBuffer(geom::Size size) : size_{size} {}
-
-    auto format() const -> mg::DRMFormat override { return mg::DRMFormat{DRM_FORMAT_XRGB8888}; }
-    auto modifier() const -> std::optional<uint64_t> override { return std::nullopt; }
-    auto planes() const -> std::vector<PlaneDescriptor> const& override { return planes_; }
-    auto layout() const -> mg::gl::Texture::Layout override { return mg::gl::Texture::Layout::TopRowFirst; }
-    auto size() const -> geom::Size override { return size_; }
-
-private:
-    geom::Size const size_;
-    std::vector<PlaneDescriptor> const planes_;
-};
-
 class FakeMappableFB : public mg::CPUAddressableDisplayAllocator::MappableFB
 {
 public:
     FakeMappableFB(geom::Size size, bool exportable, bool* destroyed) :
         size_{size},
-        dmabuf{size},
+        dmabuf{size, mg::DRMFormat{DRM_FORMAT_XRGB8888}, std::nullopt, mg::gl::Texture::Layout::TopRowFirst},
         exportable{exportable},
         destroyed{destroyed}
     {
@@ -96,7 +81,7 @@ public:
 
 private:
     geom::Size const size_;
-    FakeDMABufBuffer const dmabuf;
+    mtd::StubDMABufBuffer const dmabuf;
     bool const exportable;
     bool* const destroyed;
 };

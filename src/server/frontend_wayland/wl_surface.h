@@ -17,7 +17,7 @@
 #ifndef MIR_FRONTEND_WL_SURFACE_H
 #define MIR_FRONTEND_WL_SURFACE_H
 
-#include "fractional_scale_v1.h"
+#include "wp_fractional_scale_v1.h"
 #include <mir/geometry/forward.h>
 #include "wayland_wrapper.h"
 #include <mir/wayland/weak.h>
@@ -120,6 +120,8 @@ struct WlSurfaceState
     std::optional<SyncPoint> release_fence;
 
 private:
+    void release_buffer_replaced_by(wayland::Weak<ResourceLifetimeTracker> const& new_buffer);
+
     // only set to true if invalidate_surface_data() is called
     // surface_data_needs_refresh() returns true if this is true, or if other things are changed which mandate a refresh
     // is marked mutable so invalidate_surface_data() can be const and be called from a const reference
@@ -274,6 +276,8 @@ private:
     /// Set while the surface is displaying a foreign buffer, so pushed content updates can be
     /// ignored once the client attaches something else.
     wayland::Weak<ExtForeignBufferV1> current_foreign_buffer;
+
+    void stop_tracking_foreign_buffer();
 
     /// Submits current_buffer to the stream. Returns whether the logical size changed.
     auto submit_current_buffer() -> bool;

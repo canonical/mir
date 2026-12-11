@@ -1,4 +1,4 @@
-MIROIL_10.0 {
+MIROIL_11.0 {
 global:
   extern "C++" {
     miroil::Compositor::?Compositor*;
@@ -41,6 +41,7 @@ global:
     miroil::MirServerHooks::operator*;
     miroil::MirServerHooks::the_display_configuration_controller*;
     miroil::MirServerHooks::the_mir_display*;
+    miroil::MirServerHooks::the_text_input_hub*;
     miroil::OpenGLContext::OpenGLContext*;
     miroil::OpenGLContext::operator*;
     miroil::OpenGLContext::the_open_gl_config*;
@@ -68,6 +69,14 @@ global:
     miroil::SurfaceObserver::?SurfaceObserver*;
     miroil::SurfaceObserver::SurfaceObserver*;
     miroil::SurfaceObserver::operator*;
+    miroil::TextInputChange::TextInputChange*;
+    miroil::TextInputChangeHandler::?TextInputChangeHandler*;
+    miroil::TextInputHubWrapper::?TextInputHubWrapper*;
+    miroil::TextInputHubWrapper::TextInputHubWrapper*;
+    miroil::TextInputHubWrapper::deactivate_handler*;
+    miroil::TextInputHubWrapper::hide_input_panel*;
+    miroil::TextInputHubWrapper::set_handler_state*;
+    miroil::TextInputHubWrapper::show_input_panel*;
     miroil::dispatch_input_event*;
     non-virtual?thunk?to?miroil::Compositor::?Compositor*;
     non-virtual?thunk?to?miroil::DisplayConfigurationPolicy::?DisplayConfigurationPolicy*;
@@ -75,6 +84,7 @@ global:
     non-virtual?thunk?to?miroil::EventBuilder::?EventBuilder*;
     non-virtual?thunk?to?miroil::InputDeviceObserver::?InputDeviceObserver*;
     non-virtual?thunk?to?miroil::SurfaceObserver::?SurfaceObserver*;
+    non-virtual?thunk?to?miroil::TextInputChangeHandler::?TextInputChangeHandler*;
     typeinfo?for?miroil::Compositor;
     typeinfo?for?miroil::DisplayConfigurationControllerWrapper;
     typeinfo?for?miroil::DisplayConfigurationOptions::DisplayMode;
@@ -83,7 +93,6 @@ global:
     typeinfo?for?miroil::DisplayConfigurationStorage;
     typeinfo?for?miroil::DisplayId;
     typeinfo?for?miroil::DisplayListenerWrapper;
-    typeinfo?for?miroil::Edid::Descriptor;
     typeinfo?for?miroil::Edid::PhysicalSizeMM;
     typeinfo?for?miroil::Edid;
     typeinfo?for?miroil::EventBuilder::EventInfo;
@@ -96,12 +105,20 @@ global:
     typeinfo?for?miroil::SetCompositor;
     typeinfo?for?miroil::Surface;
     typeinfo?for?miroil::SurfaceObserver;
+    typeinfo?for?miroil::TextInputChange::CursorPosition;
+    typeinfo?for?miroil::TextInputChange::TextInputKeySym;
+    typeinfo?for?miroil::TextInputChange::TextInputPreeditStyle;
+    typeinfo?for?miroil::TextInputChange;
+    typeinfo?for?miroil::TextInputChangeHandler;
+    typeinfo?for?miroil::TextInputHubWrapper;
+    typeinfo?for?miroil::TextInputState;
     vtable?for?miroil::Compositor;
     vtable?for?miroil::DisplayConfigurationPolicy;
     vtable?for?miroil::DisplayConfigurationStorage;
     vtable?for?miroil::EventBuilder;
     vtable?for?miroil::InputDeviceObserver;
     vtable?for?miroil::SurfaceObserver;
+    vtable?for?miroil::TextInputChangeHandler;
   };
 local: *;
 };

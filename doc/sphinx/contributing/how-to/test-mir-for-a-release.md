@@ -14,17 +14,43 @@ in the Mir repository, such that the repository is updated beforehand.
 
 We will run the test plan on the `miral-app` test compositor.
 
+1. Before adding `ppa:mir-team/rc`, remove all other PPAs from the test system.
+
+   For each Mir PPA you remove, replace `NAME` with the PPA name:
+
+   ```sh
+   sudo add-apt-repository --remove ppa:mir-team/NAME
+   ```
+
+   If you need to keep other PPAs enabled, use APT pinning to prevent packages
+   from any other Mir PPA from being selected. For example, to keep
+   `ppa:mir-team/dev` enabled on Ubuntu 26.04 without installing packages from
+   it, add this to `/etc/apt/preferences.d/mir-debug`:
+
+   ```text
+   Package: *
+   Pin: release n=resolute, o=LP-PPA-mir-team-dev
+   Pin-Priority: -50
+   ```
+
+   Adjust the release codename and PPA origin for your test system. Add a
+   separate entry for each other Mir PPA you keep enabled.
+
 1. Install mir from the release candidate PPA
+
    ```sh
    sudo add-apt-repository --update ppa:mir-team/rc
    sudo apt install mir-demos mir-platform-graphics-virtual mir-graphics-drivers-desktop mir-test-tools
    ```
+
+1. Always run `miral-shell --version` before testing. If the version does not match the target release, stop.
+
 1. Confirm that you can run `miral-app`
 
 ## Testing with `mir-smoke-test-runner`
 
 These verify our demo clients work with `mir_demo_server` and should be run for
-each of the ubuntu series (see previous section).
+each of the [Ubuntu releases in the test matrix](#testing-each-graphics-platform).
 
 The tests will automatically test the platforms that are expected to work.
 
@@ -48,8 +74,8 @@ results collated.
 
 ## Testing with `mir-compositor-smoke-test`
 
-These verify our demo servers work and should be run for each of the ubuntu
-series (see previous section).
+These verify our demo servers work and should be run for each of the
+[Ubuntu releases in the test matrix](#testing-each-graphics-platform).
 
 1. Run `mir-compositor-smoke-test` like so:
 
@@ -125,6 +151,7 @@ you should encounter one of the following scenarios for each output:
 1. Check that the virtual platform can run and you can connect to it via a VNC:
 
    ```sh
+   sudo snap install ubuntu-frame-vnc
    MIR_SERVER_PLATFORM_DISPLAY_LIBS=mir:virtual MIR_SERVER_VIRTUAL_OUTPUT=1280x1024 WAYLAND_DISPLAY=wayland-1 miral-app \
        --add-wayland-extension=zwp_virtual_keyboard_manager_v1:zwlr_virtual_pointer_manager_v1:zwlr_screencopy_manager_v1
    ```
@@ -160,7 +187,7 @@ For each empty box in the matrix above, ensure that the following applications c
 1. Test that `weston-terminal` can be started and can receive input:
 
    ```
-   sudo apt install weston-terminal
+   sudo apt install weston
    weston-terminal
    ```
 
@@ -271,5 +298,6 @@ For each of our downstream snaps, check that you have installed a build with the
 E.g. for `mir-test-tools`:
 
 ```sh
+sudo snap install mir-test-tools --channel=beta
 /snap/mir-test-tools/current/bin/selftest
 ```

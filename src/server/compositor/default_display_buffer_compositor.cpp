@@ -29,7 +29,9 @@
 #include <mir/compositor/buffer_stream.h>
 #include <mir/renderer/renderer.h>
 #include "occlusion.h"
+#include <cstdlib>
 #include <memory>
+#include <string_view>
 
 #define MIR_LOG_COMPONENT "compositor"
 #include <mir/log.h>
@@ -90,19 +92,57 @@ bool try_bypass(
     mg::RenderableList const& renderable_list,
     mg::RenderingProvider::FramebufferProvider& fb_provider,
     mg::DisplaySink& display_sink,
-    MirOutputFilter filter,
-    glm::mat2 const& transform)
+    geom::Rectangle const& view_area)
 {
-    auto const can_present_directly = direct_presentation_allowed(filter, transform);
-    if (!can_present_directly)
+    // Only an empty scene or a single fullscreen renderable can bypass composition;
+    // multi-renderable and non-fullscreen scenes fall through to try_present_mixed().
+    if (renderable_list.size() > 1 ||
+        (!renderable_list.empty() && renderable_list.front()->screen_position() != view_area))
         return false;
 
-    auto const display_elements =  import_display_elements(renderable_list, fb_provider);
-
+    auto const display_elements = import_display_elements(renderable_list, fb_provider);
     if (display_elements.size() != renderable_list.size())
         return false;
-
     return display_sink.overlay(display_elements);
+}
+
+/// Expects the renderer to be configured for this output already
+bool try_present_mixed(
+    mg::RenderableList const& renderable_list,
+    mg::RenderingProvider::FramebufferProvider& fb_provider,
+    mg::DisplaySink& display_sink,
+    geom::Rectangle const& view_area,
+    mir::renderer::Renderer const& renderer)
+{
+    auto const fallback = [](char const* reason)
+    {
+        mir::log_debug("%s; compositing the full scene", reason);
+        return false;
+    };
+
+    auto const stacking = display_sink.plan_presentation(renderable_list);
+    if (!stacking)
+        return fallback("No mixed presentation plan");
+
+    auto const has_two_layers = stacking->layers.size() == 2;
+    auto const* const composited = has_two_layers ? std::get_if<mg::CompositingLayer>(&stacking->layers[0]) : nullptr;
+    auto const* const direct = has_two_layers ? std::get_if<mg::DirectLayer>(&stacking->layers[1]) : nullptr;
+    if (!composited || !direct || !direct->renderable)
+        return fallback("Malformed mixed presentation plan");
+
+    // Import the direct layer first, so an import failure does not waste a render.
+    auto direct_elements = import_display_elements({direct->renderable}, fb_provider);
+    if (direct_elements.empty())
+        return fallback("Failed to import the direct layer");
+
+    mg::DisplayElement primary_element{
+        view_area,
+        geom::RectangleF{{0, 0}, geom::SizeF{view_area.size}},
+        renderer.render(composited->renderables)};
+
+    if (!display_sink.overlay({std::move(primary_element), std::move(direct_elements.front())}))
+        return fallback("Mixed presentation rejected");
+    return true;
 }
 }
 
@@ -117,14 +157,20 @@ mc::DefaultDisplayBufferCompositor::DefaultDisplayBufferCompositor(
     renderer(renderer),
     output_filter(output_filter),
     fb_provider{std::move(fb_provider)},
-    report(report)
+    report(report),
+    overlay_composition_enabled{
+        [] {
+            auto const env_value = std::getenv("MIR_ENABLE_OVERLAY_COMPOSITION");
+            return env_value && env_value[0] != '\0' && std::string_view{env_value} != "0";
+        }()}
 {
 }
 
-bool mc::DefaultDisplayBufferCompositor::composite(mc::SceneElementSequence&& scene_elements, CompositionMode mode)
+auto mc::DefaultDisplayBufferCompositor::composite(mc::SceneElementSequence&& scene_elements, CompositionMode mode)
+    -> std::pair<bool, ContentStatus>
 {
     if (scene_elements.size() == 0 && !completed_first_render)
-        return false;
+        return {false, ContentStatus::LatestContentComposited};
 
     completed_first_render = true;
     report->began_frame(this);
@@ -137,8 +183,11 @@ bool mc::DefaultDisplayBufferCompositor::composite(mc::SceneElementSequence&& sc
 
     mg::RenderableList renderable_list;
     renderable_list.reserve(visible_elements.size());
+    auto content_status = ContentStatus::LatestContentComposited;
     for (auto const& element : visible_elements)
     {
+        if (element->state() == SceneElement::SceneElementState::NewerBufferAvailable)
+            content_status = ContentStatus::HasPendingContent;
         element->rendered();
         renderable_list.push_back(element->renderable());
     }
@@ -155,8 +204,11 @@ bool mc::DefaultDisplayBufferCompositor::composite(mc::SceneElementSequence&& sc
 
     auto const filter = output_filter->filter();
     auto const transform = display_sink.transformation();
-    if (mode == CompositionMode::normal &&
-        try_bypass(renderable_list, *fb_provider, display_sink, filter, transform))
+    if (mode == CompositionMode::recovery)
+        mir::log_debug("Recovery composition mode; skipping direct and mixed presentation");
+
+    bool const direct_allowed = mode == CompositionMode::normal && direct_presentation_allowed(filter, transform);
+    if (direct_allowed && try_bypass(renderable_list, *fb_provider, display_sink, view_area))
     {
         report->renderables_in_frame(this, renderable_list);
         renderer->suspend();
@@ -167,7 +219,14 @@ bool mc::DefaultDisplayBufferCompositor::composite(mc::SceneElementSequence&& sc
         renderer->set_viewport(view_area);
         renderer->set_output_filter(filter);
 
-        display_sink.set_next_image(renderer->render(renderable_list));
+        bool const presented_mixed = direct_allowed &&
+            !renderable_list.empty() &&
+            overlay_composition_enabled &&
+            try_present_mixed(renderable_list, *fb_provider, display_sink, view_area, *renderer);
+        if (!presented_mixed)
+        {
+            display_sink.set_next_image(renderer->render(renderable_list));
+        }
 
         report->renderables_in_frame(this, renderable_list);
         report->rendered_frame(this);
@@ -187,5 +246,5 @@ bool mc::DefaultDisplayBufferCompositor::composite(mc::SceneElementSequence&& sc
     }
 
     report->finished_frame(this);
-    return true;
+    return {true, content_status};
 }

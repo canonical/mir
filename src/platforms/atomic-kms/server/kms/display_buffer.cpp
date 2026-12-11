@@ -16,6 +16,7 @@
 
 #include "display_sink.h"
 #include <mir/graphics/kms_cpu_addressable_display_provider.h>
+#include "kms/presentation_state.h"
 #include "kms_output.h"
 #include "plane_capabilities.h"
 #include <mir/graphics/cpu_addressable_fb.h>
@@ -61,13 +62,15 @@ namespace mgk = mir::graphics::kms;
 mga::DisplaySink::DisplaySink(
     mir::Fd drm_fd,
     std::shared_ptr<struct gbm_device> gbm,
-    mga::BypassOption,
+    mga::BypassOption bypass_option,
     mga::PlanePromotion plane_promotion,
     std::shared_ptr<DisplayReport> const& listener,
     std::shared_ptr<KMSOutput> output,
     geom::Rectangle const& area,
     glm::mat2 const& transformation,
-    std::shared_ptr<GbmQuirks> const& gbm_quirks)
+    std::shared_ptr<GbmQuirks> const& gbm_quirks,
+    size_t kms_mode_index,
+    CrtcAssignment assignment)
     : DmaBufDisplayAllocator(gbm, drm_fd),
       gbm{std::move(gbm)},
       listener(listener),
@@ -76,8 +79,15 @@ mga::DisplaySink::DisplaySink(
       area(area),
       transform{transformation},
       needs_set_crtc{false},
-      gbm_quirks{gbm_quirks}
+      gbm_quirks{gbm_quirks},
+      bypass_option{bypass_option}
 {
+    this->output->configure(
+        {0, 0},
+        kms_mode_index,
+        std::move(assignment.crtc),
+        std::move(assignment.plane));
+
     listener->report_successful_setup_of_native_resources();
 
     if (this->output->has_crtc_mismatch())
@@ -120,14 +130,14 @@ void mga::DisplaySink::set_transformation(glm::mat2 const& t, geometry::Rectangl
 
 bool mga::DisplaySink::overlay(std::vector<DisplayElement> const& renderable_list)
 {
+    if (bypass_option == BypassOption::prohibited)
+    {
+        return false;
+    }
+
     if (renderable_list.size() == 1)
     {
-        if (auto fb = fullscreen_framebuffer(renderable_list[0]))
-        {
-            next_state = PresentationState::full_scene(std::move(fb));
-            return true;
-        }
-        return false;
+        return queue_full_scene(renderable_list[0]);
     }
 
     if (renderable_list.size() == 2)
@@ -208,6 +218,11 @@ auto promotable_plane(
     return find_legal_overlay_plane(capabilities, format_modifier);
 }
 
+auto has_explicit_modifier(uint64_t modifier) -> bool
+{
+    return modifier != DRM_FORMAT_MOD_INVALID;
+}
+
 auto is_overlay_eligible(mg::Renderable const& renderable, mga::CrtcPlaneCapabilities const& capabilities) -> bool
 {
     if (!is_directly_scannable(renderable))
@@ -223,9 +238,9 @@ auto is_overlay_eligible(mg::Renderable const& renderable, mga::CrtcPlaneCapabil
         return false;
     }
 
-    auto const modifier = dmabuf->modifier();
-    return modifier && *modifier != DRM_FORMAT_MOD_INVALID &&
-        promotable_plane(capabilities, mga::FormatModifier{dmabuf->format(), *modifier}, dmabuf->layout()) &&
+    auto const modifier = dmabuf->modifier().value_or(DRM_FORMAT_MOD_INVALID);
+    return has_explicit_modifier(modifier) &&
+        promotable_plane(capabilities, mga::FormatModifier{dmabuf->format(), modifier}, dmabuf->layout()) &&
         renderable.src_bounds() == geom::RectangleD{{0, 0}, dmabuf->size()} &&
         renderable.screen_position().size == dmabuf->size();
 }
@@ -325,7 +340,7 @@ auto select_direct_candidate(
     {
         auto const& candidate_bounds = transformed_bounds[candidate_index];
         if (!candidate_bounds || candidate_bounds->size.width.as_int() <= 0 ||
-            candidate_bounds->size.height.as_int() <= 0 || !sink_area.contains(*candidate_bounds))
+            candidate_bounds->size.height.as_int() <= 0 || !sink_area.overlaps(*candidate_bounds))
             continue;
 
         auto const& renderable = renderables[candidate_index];
@@ -349,8 +364,24 @@ auto select_direct_candidate(
 }
 }
 
+auto mga::DisplaySink::queue_full_scene(DisplayElement const& element) -> bool
+{
+    if (auto fb = fullscreen_framebuffer(element))
+    {
+        next_state = PresentationState::full_scene(std::move(fb));
+        return true;
+    }
+    return false;
+}
+
 auto mga::DisplaySink::queue_mixed(DisplayElement const& primary, DisplayElement const& client) -> bool
 {
+    // A pending set_crtc cannot present a mixed frame, so queueing one would only spur a GL recovery frame.
+    if (needs_set_crtc)
+    {
+        return false;
+    }
+
     auto const capabilities = output->plane_capabilities();
     if (!output_maps_1_to_1_to_crtc() || !capabilities)
     {
@@ -402,8 +433,17 @@ auto mga::DisplaySink::queue_mixed(DisplayElement const& primary, DisplayElement
 auto mga::DisplaySink::plan_presentation(std::vector<std::shared_ptr<Renderable>> const& renderables)
     -> std::optional<LogicalStacking>
 {
+    if (bypass_option == BypassOption::prohibited)
+    {
+        return std::nullopt;
+    }
+    if (needs_set_crtc || !output_maps_1_to_1_to_crtc())
+    {
+        return std::nullopt;
+    }
+
     auto const plane_capabilities = output->plane_capabilities();
-    if (!output_maps_1_to_1_to_crtc() || !plane_capabilities)
+    if (!plane_capabilities)
     {
         return std::nullopt;
     }
@@ -464,20 +504,25 @@ bool mga::DisplaySink::post()
      * Try to schedule a page flip as first preference to avoid tearing.
      * We wait synchronously for this to complete.
      */
-    if (!needs_set_crtc && !output->page_flip(scheduled_state->primary()))
-        needs_set_crtc = true;
-
-    /*
-     * Fallback blitting: Not pretty, since it may tear. VirtualBox seems
-     * to need to do this on every frame. [will complete in this thread]
-     */
     auto presentation_succeeded = true;
-    if (needs_set_crtc)
+    if (needs_set_crtc || !output->page_flip(*scheduled_state))
     {
-        presentation_succeeded = set_crtc(scheduled_state->primary());
-        // SetCrtc is immediate, so the FB is now visible and we have nothing pending
-
-        needs_set_crtc = false;
+        if (scheduled_state->primary_holds_full_scene())
+        {
+            /*
+             * Fallback blitting: Not pretty, since it may tear. VirtualBox seems
+             * to need to do this on every frame. [will complete in this thread]
+             */
+            presentation_succeeded = set_crtc(scheduled_state->primary());
+            // SetCrtc is immediate, so the FB is now visible and we have nothing pending
+            if (presentation_succeeded)
+                needs_set_crtc = false;
+        }
+        else
+        {
+            // A mixed frame failed; let the compositor render a GL recovery frame.
+            presentation_succeeded = false;
+        }
     }
 
     if (presentation_succeeded)
@@ -517,6 +562,11 @@ auto mga::DisplaySink::drm_fd() const -> mir::Fd
     return mir::Fd{mir::IntOwnedFd{output->drm_fd()}};
 }
 
+auto mga::DisplaySink::connector_id() const -> uint32_t
+{
+    return output->id();
+}
+
 auto mga::DisplaySink::gbm_device() const -> std::shared_ptr<struct gbm_device>
 {
     return gbm;
@@ -524,18 +574,15 @@ auto mga::DisplaySink::gbm_device() const -> std::shared_ptr<struct gbm_device>
 
 void mga::DisplaySink::set_next_image(FramebufferPtr content)
 {
-    std::vector<DisplayElement> const single_buffer = {
-        DisplayElement {
-            view_area(),
-            geom::RectangleF{
-                {0, 0},
-                {view_area().size.width.as_value(), view_area().size.height.as_value()}},
-            std::move(content)
-        }
-    };
-    if (!overlay(single_buffer))
+    DisplayElement const single_buffer = {
+        view_area(),
+        geom::RectangleF{
+            {0, 0},
+            {view_area().size.width.as_value(), view_area().size.height.as_value()}},
+        std::move(content)};
+    if (!queue_full_scene(single_buffer))
     {
-        // Oh, oh! We should be *guaranteed* to “overlay” a single Framebuffer; this is likely a programming error
+        // Oh, oh! We should be *guaranteed* to queue a single Framebuffer; this is likely a programming error
         BOOST_THROW_EXCEPTION((std::runtime_error{"Failed to post buffer to display"}));
     }
 }
@@ -698,6 +745,15 @@ auto mga::DmaBufDisplayAllocator::framebuffer_for(std::shared_ptr<DMABufBuffer> 
 
     buffer->on_consumed();
 
+    auto const modifier = buffer->modifier().value_or(DRM_FORMAT_MOD_INVALID);
+    if (has_explicit_modifier(modifier))
+    {
+        return std::make_unique<DirectScanoutFramebuffer>(
+            std::move(fb_id),
+            buffer->size(),
+            mga::FormatModifier{buffer->format(), modifier},
+            buffer->layout());
+    }
     return std::make_unique<AtomicKmsFbHandle>(fb_id, buffer->size());
 }
 
@@ -722,6 +778,11 @@ auto mga::DisplaySink::maybe_create_allocator(DisplayAllocator::Tag const& type_
     }
     if(dynamic_cast<DmaBufDisplayAllocator::Tag const*>(&type_tag))
     {
+        if (bypass_option == BypassOption::prohibited)
+        {
+            return nullptr;
+        }
+
         if (!bypass_allocator)
         {
            bypass_allocator = std::make_shared<DmaBufDisplayAllocator>(gbm, drm_fd());

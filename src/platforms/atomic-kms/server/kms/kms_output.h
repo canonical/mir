@@ -29,6 +29,7 @@
 #include <gbm.h>
 
 #include <memory>
+#include <optional>
 
 namespace mir
 {
@@ -54,12 +55,15 @@ public:
      */
     virtual uint32_t id() const = 0;
 
-    /// Null when there is no selected CRTC or discovery failed. Rebuilt after reset,
-    /// hardware refresh, release or a failed commit.
+    /// Plane capabilities for the selected CRTC, or null when unavailable or invalidated.
     virtual auto plane_capabilities() const -> std::shared_ptr<CrtcPlaneCapabilities const> = 0;
 
     virtual void reset() = 0;
-    virtual void configure(geometry::Displacement fb_offset, size_t kms_mode_index) = 0;
+    virtual void configure(
+        geometry::Displacement fb_offset,
+        size_t kms_mode_index,
+        kms::DRMModeCrtcUPtr crtc,
+        kms::DRMModePlaneUPtr plane) = 0;
     virtual geometry::Size size() const = 0;
 
     /**
@@ -79,7 +83,14 @@ public:
     virtual bool has_crtc_mismatch() = 0;
     virtual void clear_crtc() = 0;
 
-    virtual bool page_flip(FBHandle const& fb) = 0;
+    virtual std::optional<uint32_t> current_crtc_id() const = 0;
+    virtual std::optional<uint32_t> current_plane_id() const = 0;
+    virtual size_t current_mode_index() const = 0;
+
+    /// Commit \a state to the hardware.
+    ///
+    /// \return `true` if the kernel accepts the request, otherwise `false`
+    virtual bool page_flip(PresentationState const& state) = 0;
 
     /// Builds the complete atomic request that would present \a state and checks it with a
     /// single DRM_MODE_ATOMIC_TEST_ONLY commit. Nothing visible changes.

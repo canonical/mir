@@ -15,7 +15,8 @@
  */
 
 use crate::device::{
-    InputDevicePtr, InputSinkPtr, LibinputDeviceInfo, LibinputDeviceState, ScrollState,
+    device_capabilities, InputDevicePtr, InputSinkPtr, LibinputDeviceInfo, LibinputDeviceState,
+    ScrollState,
 };
 use crate::ffi::PointerEventData;
 use crate::MirTouchAction;
@@ -128,16 +129,19 @@ fn handle_device_event(
     match device_event {
         event::DeviceEvent::Added(_) => {
             let devnode = format!("/dev/input/{}", libinput_device.sysname());
+            let capabilities = device_capabilities(&libinput_device);
             known_devices.push(LibinputDeviceInfo {
                 id: *next_device_id,
                 devnode,
                 device: libinput_device.into(),
+                capabilities,
                 input_device: InputDevicePtr(bridge.create_input_device(*next_device_id)),
                 input_sink: None,
                 event_builder: None,
                 button_state: 0,
                 pointer_x: 0.0,
                 pointer_y: 0.0,
+                scroll_state: ScrollState::default(),
                 touch_properties: HashMap::new(),
                 deferred_events: Vec::new(),
             });
@@ -299,13 +303,13 @@ struct ScrollEventData {
 
 fn handle_pointer_scroll(
     device_info: &mut LibinputDeviceInfo,
-    scroll_state: &mut ScrollState,
     data: &ScrollEventData,
     report: &crate::InputReport,
 ) {
     let Some(event_builder) = &mut device_info.event_builder else {
         return;
     };
+    let scroll_state = &mut device_info.scroll_state;
 
     report.received_event_from_kernel(data.time_usec, EV_REL, 0, 0);
 
@@ -413,7 +417,6 @@ fn handle_pointer_button(
 /// (used by `MotionAbsolute` when the bounding rectangle is unavailable).
 fn handle_pointer_event(
     device_info: &mut LibinputDeviceInfo,
-    scroll_state: &mut ScrollState,
     bridge: &cxx::SharedPtr<crate::PlatformBridge>,
     pointer_event: event::PointerEvent,
     report: &crate::InputReport,
@@ -434,7 +437,6 @@ fn handle_pointer_event(
             let has_vertical = scroll_wheel_event.has_axis(pointer::Axis::Vertical);
             handle_pointer_scroll(
                 device_info,
-                scroll_state,
                 &ScrollEventData {
                     time_usec: scroll_wheel_event.time_usec(),
                     has_horizontal,
@@ -470,7 +472,6 @@ fn handle_pointer_event(
             let has_vertical = scroll_continuous_event.has_axis(pointer::Axis::Vertical);
             handle_pointer_scroll(
                 device_info,
-                scroll_state,
                 &ScrollEventData {
                     time_usec: scroll_continuous_event.time_usec(),
                     has_horizontal,
@@ -487,7 +488,8 @@ fn handle_pointer_event(
                     },
                     value120_x: 0.0,
                     value120_y: 0.0,
-                    axis_source: crate::MirPointerAxisSource::mir_pointer_axis_source_wheel.repr,
+                    axis_source: crate::MirPointerAxisSource::mir_pointer_axis_source_continuous
+                        .repr,
                 },
                 report,
             );
@@ -498,7 +500,6 @@ fn handle_pointer_event(
             let has_vertical = scroll_finger_event.has_axis(pointer::Axis::Vertical);
             handle_pointer_scroll(
                 device_info,
-                scroll_state,
                 &ScrollEventData {
                     time_usec: scroll_finger_event.time_usec(),
                     has_horizontal,
@@ -515,7 +516,7 @@ fn handle_pointer_event(
                     },
                     value120_x: 0.0,
                     value120_y: 0.0,
-                    axis_source: crate::MirPointerAxisSource::mir_pointer_axis_source_wheel.repr,
+                    axis_source: crate::MirPointerAxisSource::mir_pointer_axis_source_finger.repr,
                 },
                 report,
             );
@@ -731,14 +732,13 @@ fn handle_touch_frame(
 /// This is called when we already have the device_info reference (e.g., for deferred events).
 fn process_input_event_for_device(
     device_info: &mut LibinputDeviceInfo,
-    scroll_state: &mut ScrollState,
     bridge: &cxx::SharedPtr<crate::PlatformBridge>,
     event: input::Event,
     report: &crate::InputReport,
 ) {
     match event {
         input::Event::Pointer(pointer_event) => {
-            handle_pointer_event(device_info, scroll_state, bridge, pointer_event, report);
+            handle_pointer_event(device_info, bridge, pointer_event, report);
         }
 
         input::Event::Keyboard(keyboard_event) => {
@@ -755,7 +755,9 @@ fn process_input_event_for_device(
 
         input::Event::TabletPad(_) => println!("TODO: Handle tablet pad events"),
 
-        input::Event::Gesture(_) => println!("TODO: Handle gesture events"),
+        // libinput turns touchpad gestures (e.g. two-finger scrolling) into pointer events,
+        // so Mir has no explicit support for them.
+        input::Event::Gesture(_) => {}
 
         input::Event::Switch(_) => println!("TODO: Handle switch events"),
 
@@ -792,13 +794,7 @@ pub fn process_libinput_events(
         if device_info.event_builder.is_some() && !device_info.deferred_events.is_empty() {
             let events = std::mem::take(&mut device_info.deferred_events);
             for event in events {
-                process_input_event_for_device(
-                    device_info,
-                    &mut state.scroll_state,
-                    &bridge,
-                    event.into_inner(),
-                    report,
-                );
+                process_input_event_for_device(device_info, &bridge, event.into_inner(), report);
             }
         }
     }
@@ -835,13 +831,7 @@ pub fn process_libinput_events(
 
                 if device_info.event_builder.is_some() {
                     // Device is registered, process immediately.
-                    process_input_event_for_device(
-                        device_info,
-                        &mut state.scroll_state,
-                        &bridge,
-                        other,
-                        report,
-                    );
+                    process_input_event_for_device(device_info, &bridge, other, report);
                 } else {
                     // Device not yet registered, defer the event.
                     device_info.deferred_events.push(other.into());

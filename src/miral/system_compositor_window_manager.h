@@ -37,12 +37,7 @@ namespace miral {
 
 class DisplayConfigurationListeners;
 
-/// A newer iteration of the SystemCompositorWindowManager which provides much of
-/// the same functionality as its predecessor, but relies upon newer concepts
-/// introduced by mirAL. This is the default WindowManager used by miral if no
-/// other is specified.
-///
-/// (TODO: It will be a good idea to deprecate: src/include/server/mir/shell/system_compositor_window_manager.h
+/// The default WindowManager used by MirAL if no other is specified.
 class SystemCompositorWindowManager: public mir::shell::WindowManager,
     private ActiveOutputsListener
 {
