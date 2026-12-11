@@ -52,6 +52,15 @@ jobs:
             exit 1
           fi
 
+      - name: Check Read the Docs credentials
+        env:
+          READTHEDOCS_TOKEN: ${{ secrets.READTHEDOCS_TOKEN }}
+        run: |
+          if [[ -z "$READTHEDOCS_TOKEN" ]]; then
+            echo "READTHEDOCS_TOKEN secret is required" >&2
+            exit 1
+          fi
+
       - name: Update CMake version
         run: |
           sed --in-place -E "s/(VERSION\s+)[0-9]+\.[0-9]+\.[0-9]+/\1${INPUTS_VERSION}/" CMakeLists.txt
@@ -149,6 +158,81 @@ jobs:
           git commit --message "Begin Release Candidate for ${INPUTS_VERSION} release"
           git tag --annotate "v${INPUTS_VERSION}-rc" --message "Begin Release Candidate for ${INPUTS_VERSION} release"
           git push --tags origin "HEAD:refs/heads/${RELEASE_BRANCH}"
+
+      - name: Configure Read the Docs version
+        env:
+          READTHEDOCS_TOKEN: ${{ secrets.READTHEDOCS_TOKEN }}
+          RELEASE_BRANCH: ${{ steps.version.outputs.release_branch }}
+        run: |
+          api="https://app.readthedocs.com/api/v3/projects/canonical-mir-documentation"
+          series="${INPUTS_VERSION%.*}"
+          version_file="${RUNNER_TEMP}/readthedocs-version.json"
+
+          get_version() {
+            local status
+            status=$(curl --silent --show-error --max-time 30 \
+              --header "Authorization: Token ${READTHEDOCS_TOKEN}" \
+              --output "$version_file" --write-out '%{http_code}' "${api}/versions/$1/") || return 1
+            case "$status" in
+              200) return 0 ;;
+              404) return 4 ;;
+              *)
+                echo "Read the Docs version $1 lookup failed with HTTP ${status}" >&2
+                cat "$version_file" >&2
+                return 1 ;;
+            esac
+          }
+
+          if get_version "$series"; then
+            echo "Read the Docs version ${series} already exists; leaving it unchanged"
+            exit 0
+          else
+            status=$?
+            if (( status != 4 )); then exit "$status"; fi
+          fi
+
+          sync=$(curl --fail-with-body --silent --show-error --max-time 30 --request POST \
+            --header "Authorization: Token ${READTHEDOCS_TOKEN}" "${api}/sync-versions/")
+          if ! jq -e '.triggered == true' <<< "$sync" > /dev/null; then
+            echo "Read the Docs did not start syncing versions" >&2
+            exit 1
+          fi
+
+          # Read the Docs replaces the slash in a branch's default slug with a dash.
+          slug="release-${series}"
+          for attempt in {1..13}; do
+            if get_version "$slug"; then
+              break
+            else
+              status=$?
+              if (( status != 4 )); then exit "$status"; fi
+            fi
+            if (( attempt == 13 )); then
+              echo "Read the Docs did not discover ${RELEASE_BRANCH} within 60 seconds of syncing" >&2
+              exit 1
+            fi
+            sleep 5
+          done
+
+          if ! jq -e --arg branch "$RELEASE_BRANCH" \
+            '.type == "branch" and .verbose_name == $branch' "$version_file" > /dev/null; then
+            echo "Read the Docs version ${slug} does not match ${RELEASE_BRANCH}" >&2
+            exit 1
+          fi
+
+          curl --fail-with-body --silent --show-error --max-time 30 --request PATCH \
+            --header "Authorization: Token ${READTHEDOCS_TOKEN}" \
+            --header "Content-Type: application/json" \
+            --data "$(jq -nc --arg slug "$series" '{slug: $slug, active: true, privacy_level: "private"}')" \
+            "${api}/versions/${slug}/"
+          version=$(curl --fail-with-body --silent --show-error --max-time 30 \
+            --header "Authorization: Token ${READTHEDOCS_TOKEN}" "${api}/versions/${series}/")
+          if ! jq -e --arg branch "$RELEASE_BRANCH" \
+            '.active == true and .privacy_level == "private" and .type == "branch" and .verbose_name == $branch' \
+            <<< "$version" > /dev/null; then
+            echo "Read the Docs version ${series} was not activated as private" >&2
+            exit 1
+          fi
 
       - name: Open pull request into main
         if: github.ref == env.MAIN_REF
