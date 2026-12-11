@@ -19,6 +19,7 @@ import sys
 import os
 import argparse
 import glob
+import itertools
 import re
 import concurrent.futures
 from pathlib import Path
@@ -64,15 +65,15 @@ def find_libclang() -> Optional[str]:
         "/usr/lib64/libclang.so.*",  # Fedora
         "/usr/lib/libclang.so.*",  # Alpine, Arch
     ]
-    candidates = [path for pattern in patterns for path in glob.glob(pattern)]
-    candidates.sort(
+    candidates = itertools.chain.from_iterable(map(glob.glob, patterns))
+    return max(
+        candidates,
         key=lambda path: (
-            _llvm_major_version(path) == bindings_version,
+            bindings_version != -1 and _llvm_major_version(path) == bindings_version,
             _llvm_major_version(path),
         ),
-        reverse=True,
+        default=None,
     )
-    return candidates[0] if candidates else None
 
 
 HIDDEN_SYMBOLS = {
@@ -360,8 +361,8 @@ def get_namespace_str(node: clang.cindex.Cursor) -> list[str]:
 def traverse_ast(
     node: clang.cindex.Cursor, filename: str, result: set[str]
 ) -> set[str]:
-    # Private member functions still produce symbols in the shared library.
-    private_member_function = node.kind in (
+    # Private functions still produce symbols in the shared library.
+    is_function = node.kind in (
         clang.cindex.CursorKind.FUNCTION_DECL,
         clang.cindex.CursorKind.CXX_METHOD,
         clang.cindex.CursorKind.CONSTRUCTOR,
@@ -370,11 +371,11 @@ def traverse_ast(
     )
     is_deleted = (
         node.kind != clang.cindex.CursorKind.FUNCTION_DECL
-        and private_member_function
+        and is_function
         and node.is_deleted_method()
     )
     if node.access_specifier == clang.cindex.AccessSpecifier.PRIVATE and (
-        not private_member_function or is_deleted
+        not is_function or is_deleted
     ):
         return result
 
@@ -713,7 +714,11 @@ def main():
         )
     for headers in (args.external_headers, args.internal_headers):
         if headers is not None and not headers.is_dir():
-            parser.error(f"headers directory does not exist: {headers}")
+            parser.error(
+                f"{headers} does not exist"
+                if not headers.exists()
+                else f"{headers} is not a directory"
+            )
 
     if args.diff:
         _logger.info("symbols_map_generator is running in 'diff' mode")
