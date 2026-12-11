@@ -16,6 +16,7 @@
 
 #include <mir/input/cursor_controller.h>
 
+#include <mir/executor.h>
 #include <mir/input/scene.h>
 #include <mir/input/surface.h>
 #include <mir/graphics/cursor.h>
@@ -187,12 +188,14 @@ bool is_empty(std::shared_ptr<mg::CursorImage> const& image)
 mi::CursorController::CursorController(std::shared_ptr<mi::Scene> const& input_targets,
     std::shared_ptr<mg::Cursor> const& cursor,
     std::shared_ptr<mg::CursorImage> const& default_cursor_image,
-    std::shared_ptr<CursorObserver> const& downstream_observer) :
+    std::shared_ptr<CursorObserver> const& downstream_observer,
+    Executor& cursor_executor) :
         input_targets(input_targets),
         cursor(cursor),
-        default_cursor_image(default_cursor_image),
         cursor_observer{downstream_observer},
-        current_cursor(default_cursor_image)
+        cursor_executor{cursor_executor},
+        state{std::make_shared<Synchronised<State>>(
+            State{.default_image = default_cursor_image, .image = default_cursor_image})}
 {
     cursor->hide(); // Cursor should be hidden unless there's a pointing device
     // TODO: Add observer could return weak_ptr to eliminate this
@@ -214,63 +217,43 @@ mi::CursorController::~CursorController()
     }
 }
 
-void mi::CursorController::set_cursor_image_locked(std::unique_lock<std::mutex>& lock,
-    std::shared_ptr<mg::CursorImage> const& image)
+// Returns whether the image changed
+auto mi::CursorController::update_image(State& state) -> bool
 {
-    if (current_cursor == image)
-    {
-        return;
-    }
+    auto const surface = input_targets->input_surface_at(state.location);
+    auto const image = surface ? surface->cursor_image() : state.default_image;
 
-    current_cursor = image;
-    auto const usable = this->usable;
+    if (image == state.image)
+        return false;
 
-    lock.unlock();
-
-    if (image && !is_empty(image))
-    {
-        if (usable)
-            cursor->show(image);
-        cursor_observer->image_set_to(image);
-    }
-    else
-    {
-        cursor->hide();
-        cursor_observer->image_set_to(nullptr);
-    }
-}
-
-void mi::CursorController::update_cursor_image_locked(std::unique_lock<std::mutex>& lock)
-{
-    if (auto const surface = input_targets->input_surface_at(cursor_location))
-    {
-        set_cursor_image_locked(lock, surface->cursor_image());
-    }
-    else
-    {
-        set_cursor_image_locked(lock, default_cursor_image);
-    }
+    state.image = image;
+    cursor_observer->image_set_to(image && !is_empty(image) ? image : nullptr);
+    return true;
 }
 
 void mi::CursorController::update_cursor_image()
 {
-    std::unique_lock lock(cursor_state_guard);
-    update_cursor_image_locked(lock);
+    auto const image_changed = update_image(*state->lock());
+
+    if (image_changed)
+        schedule_cursor_update();
 }
 
 void mi::CursorController::cursor_moved_to(float abs_x, float abs_y)
 {
     auto const new_location = geom::Point{geom::X{abs_x}, geom::Y{abs_y}};
 
+    bool image_changed;
     std::shared_ptr<ms::Surface> di;
     {
-        std::unique_lock lock(cursor_state_guard);
-
-        cursor_location = new_location;
-
-        update_cursor_image_locked(lock);
-        di = drag_icon.lock();
+        auto const locked = state->lock();
+        locked->location = new_location;
+        image_changed = update_image(*locked);
+        di = locked->drag_icon.lock();
     }
+
+    if (image_changed)
+        schedule_cursor_update();
 
     cursor->move_to(new_location);
     if (di)
@@ -282,74 +265,101 @@ void mi::CursorController::cursor_moved_to(float abs_x, float abs_y)
 
 void mir::input::CursorController::pointer_usable()
 {
-    std::lock_guard lock(serialize_pointer_usable_unusable);
-    bool became_usable = false;
-    std::shared_ptr<mg::CursorImage> image;
-    std::shared_ptr<ms::Surface> di;
-
-    {
-        std::lock_guard lock(cursor_state_guard);
-        became_usable = !usable;
-        image = current_cursor;
-        usable = true;
-        di = drag_icon.lock();
-    }
-
-    if (became_usable)
-    {
-        cursor_observer->pointer_usable();
-        if (image && !is_empty(image))
-            cursor->show(image);
-        if (di)
+    change_visibility([](State& state)
         {
-            di->show();
-        }
-    }
+            if (!state.usable)
+                state.hidden = false;
+            state.usable = true;
+        });
 }
 
 void mir::input::CursorController::pointer_unusable()
 {
-    std::lock_guard lock(serialize_pointer_usable_unusable);
-    std::shared_ptr<ms::Surface> di;
-    bool became_unusable = false;
+    change_visibility([](State& state) { state.usable = false; });
+}
+
+void mir::input::CursorController::hide()
+{
+    change_visibility([](State& state) { state.hidden = true; });
+}
+
+void mir::input::CursorController::show()
+{
+    change_visibility([](State& state) { state.hidden = false; });
+}
+
+void mi::CursorController::change_visibility(std::function<void(State&)> const& change)
+{
     {
-        std::lock_guard lock(cursor_state_guard);
-        became_unusable = usable;
-        usable = false;
-        di = drag_icon.lock();
+        auto const locked = state->lock();
+        auto const was_visible = locked->visible();
+        change(*locked);
+
+        if (locked->visible() == was_visible)
+            return;
+
+        // Notified while locked, so observers see visibility changes in the order they are made
+        if (locked->visible())
+            cursor_observer->pointer_usable();
+        else
+            cursor_observer->pointer_unusable();
     }
 
-    cursor->hide();
-    if (di)
-    {
-        di->hide();
-    }
-    if (became_unusable)
-    {
-        cursor_observer->pointer_unusable();
-    }
+    schedule_cursor_update();
+}
+
+// Each queued update applies the latest state, so a stale update cannot undo a newer one
+void mi::CursorController::schedule_cursor_update()
+{
+    cursor_executor.spawn([weak_state = std::weak_ptr{state}, cursor = cursor]
+        {
+            auto const shared_state = weak_state.lock();
+            if (!shared_state)
+                return;
+
+            State const current = *shared_state->lock();
+
+            if (current.visible() && current.image && !is_empty(current.image))
+                cursor->show(current.image);
+            else
+                cursor->hide();
+
+            if (auto const drag_icon = current.drag_icon.lock())
+            {
+                if (current.visible())
+                    drag_icon->show();
+                else
+                    drag_icon->hide();
+            }
+        });
 }
 
 void mir::input::CursorController::image_set_to(std::shared_ptr<mg::CursorImage> new_image)
 {
-    std::unique_lock lock{cursor_state_guard};
-    default_cursor_image = new_image;
-    update_cursor_image_locked(lock);
+    bool image_changed;
+    {
+        auto const locked = state->lock();
+        locked->default_image = new_image;
+        image_changed = update_image(*locked);
+    }
+
+    if (image_changed)
+        schedule_cursor_update();
 }
 
 void mir::input::CursorController::set_drag_icon(std::weak_ptr<scene::Surface> icon)
 {
     std::shared_ptr<ms::Surface> di;
-
+    geom::Point location;
     {
-        std::lock_guard lock{cursor_state_guard};
-        drag_icon = std::move(icon);
-
-        di = drag_icon.lock();
+        auto const locked = state->lock();
+        locked->drag_icon = std::move(icon);
+        di = locked->drag_icon.lock();
+        location = locked->location;
     }
 
     if (di)
     {
-        di->move_to(cursor_location);
+        di->move_to(location);
     }
 }
