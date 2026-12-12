@@ -147,6 +147,7 @@ if (MIR_USE_PRECOMPILED_HEADERS)
   )
 endif()
 
+# The Wayland socket permission tests load both platform modules at runtime.
 add_dependencies(mir_unit_tests GMock mirplatformgraphicsstub mirplatforminputstub)
 
 set_target_properties(
