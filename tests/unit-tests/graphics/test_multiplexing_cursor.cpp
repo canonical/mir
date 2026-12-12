@@ -101,16 +101,56 @@ TEST_F(MultiplexingCursorTest, renderable_is_not_null_with_cursors)
     EXPECT_THAT(multiplexing_cursor.renderable(), NotNull());
 }
 
-TEST_F(MultiplexingCursorTest, needs_compositing_is_first_cursor_value_with_cursors)
+TEST_F(MultiplexingCursorTest, needs_compositing_is_true_if_any_cursor_needs_compositing)
 {
-    auto const display = std::make_unique<mtd::MockDisplay>();
-    auto const cursor = std::make_shared<mtd::MockCursor>();
-    EXPECT_CALL(*display, create_hardware_cursor)
-        .WillOnce(Return(cursor));
-    EXPECT_CALL(*cursor, needs_compositing())
+    auto const first_display = std::make_unique<mtd::MockDisplay>();
+    auto const second_display = std::make_unique<mtd::MockDisplay>();
+    auto const first_cursor = std::make_shared<mtd::MockCursor>();
+    auto const second_cursor = std::make_shared<mtd::MockCursor>();
+
+    EXPECT_CALL(*first_display, create_hardware_cursor)
+        .WillOnce(Return(first_cursor));
+    EXPECT_CALL(*second_display, create_hardware_cursor)
+        .WillOnce(Return(second_cursor));
+    EXPECT_CALL(*first_cursor, needs_compositing())
+        .WillOnce(Return(false));
+    EXPECT_CALL(*second_cursor, needs_compositing())
         .WillOnce(Return(true));
 
-    std::vector<mg::Display*> displays = { display.get() };
+    std::vector<mg::Display*> displays = { first_display.get(), second_display.get() };
     mg::MultiplexingCursor multiplexing_cursor(displays);
     EXPECT_THAT(multiplexing_cursor.needs_compositing(), Eq(true));
+}
+
+TEST_F(MultiplexingCursorTest, renderable_uses_a_cursor_that_needs_compositing)
+{
+    auto const first_display = std::make_unique<mtd::MockDisplay>();
+    auto const second_display = std::make_unique<mtd::MockDisplay>();
+    auto const first_cursor = std::make_shared<mtd::MockCursor>();
+    auto const second_cursor = std::make_shared<mtd::MockCursor>();
+    auto const renderable = std::make_shared<mtd::StubRenderable>();
+
+    EXPECT_CALL(*first_display, create_hardware_cursor)
+        .WillOnce(Return(first_cursor));
+    EXPECT_CALL(*second_display, create_hardware_cursor)
+        .WillOnce(Return(second_cursor));
+    EXPECT_CALL(*first_cursor, needs_compositing())
+        .WillOnce(Return(false));
+    EXPECT_CALL(*second_cursor, needs_compositing())
+        .WillOnce(Return(true));
+    EXPECT_CALL(*second_cursor, renderable())
+        .WillOnce(Return(renderable));
+
+    std::vector<mg::Display*> displays = { first_display.get(), second_display.get() };
+    mg::MultiplexingCursor multiplexing_cursor(displays);
+    EXPECT_THAT(multiplexing_cursor.renderable(), Eq(renderable));
+}
+
+TEST_F(MultiplexingCursorTest, empty_cursor_list_is_safe)
+{
+    std::vector<mg::Display*> displays;
+    mg::MultiplexingCursor multiplexing_cursor(displays);
+
+    EXPECT_THAT(multiplexing_cursor.needs_compositing(), Eq(false));
+    EXPECT_THAT(multiplexing_cursor.renderable(), IsNull());
 }
