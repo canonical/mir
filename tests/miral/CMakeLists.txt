@@ -83,6 +83,7 @@ mir_add_wrapped_executable(miral-test NOINSTALL
     sticky_keys.cpp
     runner.cpp
     wayland_extensions.cpp
+    wl_surface_buffer.cpp
     xdg_dialog.cpp
     xdg_shell.cpp
     zone.cpp
