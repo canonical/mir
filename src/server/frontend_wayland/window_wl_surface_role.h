@@ -155,6 +155,9 @@ protected:
 
     void output_global_created(OutputGlobal* global) override;
     auto output_config_changed(graphics::DisplayConfigurationOutput const& config) -> bool override;
+    void output_bound_for_client(
+        wayland::Client* bound_client,
+        graphics::DisplayConfigurationOutput const& config) override;
 
 private:
     wayland::Weak<WlSurface> const surface;

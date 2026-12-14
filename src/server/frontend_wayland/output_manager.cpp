@@ -210,6 +210,12 @@ void mf::OutputGlobal::bind(wl_resource* resource)
     // bound clients without a trailing wl_output.done (#5477).
     instance->output_config_changed(output_config);
     instance->send_done();
+
+    for (auto& listener : listeners)
+    {
+        if (listener)
+            listener.value().output_bound_for_client(instance->client, output_config);
+    }
 }
 
 void mf::OutputGlobal::instance_destroyed(OutputInstance* instance)
