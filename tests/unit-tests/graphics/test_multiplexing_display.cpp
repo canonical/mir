@@ -407,25 +407,20 @@ TEST(MultiplexingDisplay, apply_if_confguration_preserves_display_buffers_succee
     auto d1 = std::make_unique<NiceMock<mtd::MockDisplay>>();
     auto d2 = std::make_unique<NiceMock<mtd::MockDisplay>>();
 
+    auto d1_conf = std::make_unique<mtd::StubDisplayConfig>(
+        std::vector<mg::DisplayConfigurationOutput>{
+            gen.generate_output(card1),
+            gen.generate_output(card1)
+        });
+    auto d2_conf = std::make_unique<mtd::StubDisplayConfig>(
+        std::vector<mg::DisplayConfigurationOutput>{
+            gen.generate_output(card2)
+        });
+
     ON_CALL(*d1, configuration())
-        .WillByDefault(
-                [&gen, card1]()
-                {
-                    return std::make_unique<mtd::StubDisplayConfig>(
-                        std::vector<mg::DisplayConfigurationOutput>{
-                            gen.generate_output(card1),
-                            gen.generate_output(card1)
-                        });
-                 });
+        .WillByDefault([&d1_conf]() { return d1_conf->clone(); });
     ON_CALL(*d2, configuration())
-        .WillByDefault(
-                [&gen, card2]()
-                {
-                    return std::make_unique<mtd::StubDisplayConfig>(
-                        std::vector<mg::DisplayConfigurationOutput>{
-                            gen.generate_output(card2)
-                        });
-                 });
+        .WillByDefault([&d2_conf]() { return d2_conf->clone(); });
 
     // Each Display should get a configure() call with only its own configuration
     EXPECT_CALL(*d1, apply_if_configuration_preserves_display_buffers(IsConfigurationOfCard(card1)))
@@ -452,25 +447,20 @@ TEST(MultiplexingDisplay, apply_if_confguration_preserves_display_buffers_fails_
     auto d1 = std::make_unique<NiceMock<mtd::MockDisplay>>();
     auto d2 = std::make_unique<NiceMock<mtd::MockDisplay>>();
 
+    auto d1_conf = std::make_unique<mtd::StubDisplayConfig>(
+        std::vector<mg::DisplayConfigurationOutput>{
+            gen.generate_output(card1),
+            gen.generate_output(card1)
+        });
+    auto d2_conf = std::make_unique<mtd::StubDisplayConfig>(
+        std::vector<mg::DisplayConfigurationOutput>{
+            gen.generate_output(card2)
+        });
+
     ON_CALL(*d1, configuration())
-        .WillByDefault(
-                [&gen, card1]()
-                {
-                    return std::make_unique<mtd::StubDisplayConfig>(
-                        std::vector<mg::DisplayConfigurationOutput>{
-                            gen.generate_output(card1),
-                            gen.generate_output(card1)
-                        });
-                 });
+        .WillByDefault([&d1_conf]() { return d1_conf->clone(); });
     ON_CALL(*d2, configuration())
-        .WillByDefault(
-                [&gen, card2]()
-                {
-                    return std::make_unique<mtd::StubDisplayConfig>(
-                        std::vector<mg::DisplayConfigurationOutput>{
-                            gen.generate_output(card2)
-                        });
-                 });
+        .WillByDefault([&d2_conf]() { return d2_conf->clone(); });
 
     // Each Display should get a configure() call with only its own configuration
     EXPECT_CALL(*d1, apply_if_configuration_preserves_display_buffers(IsConfigurationOfCard(card1)))
