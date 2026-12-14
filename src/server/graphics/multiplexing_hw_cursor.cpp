@@ -19,6 +19,9 @@
 #include <mir/graphics/display.h>
 #include <boost/throw_exception.hpp>
 
+#include <algorithm>
+#include <ranges>
+
 namespace mg = mir::graphics;
 
 namespace
@@ -75,10 +78,24 @@ void mir::graphics::MultiplexingCursor::scale(float new_scale)
 
 auto mg::MultiplexingCursor::renderable() -> std::shared_ptr<Renderable>
 {
-    return platform_cursors[0]->renderable();
+    auto compositing_cursors = platform_cursors | std::views::filter(&Cursor::needs_compositing);
+    if (compositing_cursors.empty())
+    {
+        return platform_cursors.empty() ? nullptr : platform_cursors.front()->renderable();
+    }
+
+    for (auto const& cursor : compositing_cursors)
+    {
+        if (auto renderable = cursor->renderable())
+        {
+            return renderable;
+        }
+    }
+
+    return nullptr;
 }
 
 auto mg::MultiplexingCursor::needs_compositing() const -> bool
 {
-    return platform_cursors[0]->needs_compositing();
+    return std::ranges::any_of(platform_cursors, &Cursor::needs_compositing);
 }
