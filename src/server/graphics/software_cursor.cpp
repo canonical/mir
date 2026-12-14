@@ -167,16 +167,21 @@ void mg::SoftwareCursor::show(std::shared_ptr<CursorImage> const& cursor_image)
         // Store the cursor image for later use with `set_scale`
         current_cursor_image = cursor_image;
 
-        geom::Point position{0, 0};
-        if (renderable_)
-            position = renderable_->screen_position().top_left;
+        apply_scaled_image();
 
-        renderable_ = create_scaled_renderable_for(*current_cursor_image, position);
-
-        hotspot = current_cursor_image->hotspot() * current_scale;
         visible = true;
     }
     scene->emit_scene_changed();
+}
+
+void mg::SoftwareCursor::apply_scaled_image()
+{
+    geom::Point position{0, 0};
+    if (renderable_)
+        position = renderable_->screen_position().top_left;
+
+    renderable_ = create_scaled_renderable_for(*current_cursor_image, position);
+    hotspot = current_cursor_image->hotspot() * current_scale;
 }
 
 std::shared_ptr<mg::detail::CursorRenderable>
@@ -236,16 +241,11 @@ void mir::graphics::SoftwareCursor::scale(float new_scale)
         current_scale = new_scale;
 
         // No cursor image yet, or currently hidden: remember the scale for the
-        // next show() without dereferencing null or unhiding (#5481).
+        // next show() without dereferencing null or unhiding
         if (!current_cursor_image || !visible)
             return;
 
-        geom::Point position{0, 0};
-        if (renderable_)
-            position = renderable_->screen_position().top_left;
-
-        renderable_ = create_scaled_renderable_for(*current_cursor_image, position);
-        hotspot = current_cursor_image->hotspot() * current_scale;
+        apply_scaled_image();
         needs_scene_change = true;
     }
 
