@@ -56,6 +56,7 @@ public:
 private:
     std::shared_ptr<detail::CursorRenderable> create_scaled_renderable_for(
         CursorImage const& cursor_image, geometry::Point position);
+    void apply_scaled_image();
 
     std::shared_ptr<GraphicBufferAllocator> const allocator;
     std::shared_ptr<input::Scene> const scene;
