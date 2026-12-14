@@ -350,10 +350,16 @@ TEST(MultiplexingDisplay, configure_rolls_back_earlier_displays_when_a_later_con
 
     mtd::NullDisplayConfigurationPolicy policy;
     mg::MultiplexingDisplay display{std::move(displays), policy};
-    auto conf = display.configuration();
 
-    // Constructor already configures successfully; reset expectations for the
-    // failure + rollback path under test.
+    auto const original_scale = d1_conf->outputs.at(0).scale;
+    auto changed_conf = display.configuration();
+    changed_conf->for_each_output([](mg::UserDisplayConfigurationOutput& output)
+    {
+        // The composite configuration numbers the first display as card 0.
+        if (output.card_id == mg::DisplayConfigurationCardId{0})
+            output.scale = 1.0f;
+    });
+
     Mock::VerifyAndClearExpectations(d1_ptr);
     Mock::VerifyAndClearExpectations(d2_ptr);
     ON_CALL(*d1_ptr, configuration())
@@ -361,13 +367,25 @@ TEST(MultiplexingDisplay, configure_rolls_back_earlier_displays_when_a_later_con
     ON_CALL(*d2_ptr, configuration())
         .WillByDefault([&d2_conf]() { return d2_conf->clone(); });
 
-    InSequence seq;
-    EXPECT_CALL(*d1_ptr, configure(_)).Times(1);  // apply new config
+    EXPECT_CALL(*d1_ptr, configure(_))
+        .WillRepeatedly([&d1_conf](mg::DisplayConfiguration const& applied)
+        {
+            std::vector<mg::DisplayConfigurationOutput> outputs;
+            applied.for_each_output([&](mg::DisplayConfigurationOutput const& output)
+            {
+                outputs.push_back(output);
+            });
+            d1_conf = std::make_unique<mtd::StubDisplayConfig>(outputs);
+        });
     EXPECT_CALL(*d2_ptr, configure(_))
-        .WillOnce(Throw(std::runtime_error{"configure failed"}));
-    EXPECT_CALL(*d1_ptr, configure(_)).Times(1);  // rollback
+        .WillOnce([&d1_conf](mg::DisplayConfiguration const&)
+        {
+            EXPECT_FLOAT_EQ(d1_conf->outputs.at(0).scale, 1.0f);
+            throw std::runtime_error{"configure failed"};
+        });
 
-    EXPECT_THROW(display.configure(*conf), std::runtime_error);
+    EXPECT_THROW(display.configure(*changed_conf), std::runtime_error);
+    EXPECT_FLOAT_EQ(d1_conf->outputs.at(0).scale, original_scale);
 }
 
 MATCHER_P(IsConfigurationOfCard, cardid, "")

@@ -280,8 +280,6 @@ auto mg::MultiplexingDisplay::apply_if_configuration_preserves_display_buffers(
 void mg::MultiplexingDisplay::configure(DisplayConfiguration const& conf)
 {
     auto const& real_conf = dynamic_cast<CompositeDisplayConfiguration const&>(conf);
-    // Mirror apply_if_configuration_preserves_display_buffers: snapshot prior
-    // configs and roll back earlier displays if a later configure throws (#5479).
     std::vector<std::pair<mg::Display*, std::unique_ptr<mg::DisplayConfiguration>>> previous_configs;
 
     for (auto i = 0u; i < displays.size(); ++i)
