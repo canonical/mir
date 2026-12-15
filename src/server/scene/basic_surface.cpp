@@ -16,6 +16,7 @@
 
 #include <mir/scene/basic_surface.h>
 #include <mir/compositor/buffer_stream.h>
+#include "../compositor/non_claiming_buffer_provider.h"
 #include <mir/frontend/event_sink.h>
 #include <mir/graphics/buffer.h>
 #include <mir/graphics/cursor_image.h>
@@ -775,7 +776,7 @@ auto translate_opaque_region(
         });
 }
 //This class avoids locking for long periods of time by copying (or lazy-copying)
-class SurfaceSnapshot : public mg::Renderable
+class SurfaceSnapshot : public mg::Renderable, public mc::NonClaimingBufferProvider
 {
 public:
     SurfaceSnapshot(
@@ -810,6 +811,12 @@ public:
     std::shared_ptr<mg::Buffer> buffer() const override
     {
         return entry->claim_buffer();
+    }
+
+    std::shared_ptr<mg::Buffer> peek_buffer() const override
+    {
+        auto const provider = dynamic_cast<mc::NonClaimingBufferProvider const*>(entry.get());
+        return provider ? provider->peek_buffer() : nullptr;
     }
 
     geom::Rectangle screen_position() const override

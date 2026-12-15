@@ -15,6 +15,7 @@
  */
 
 #include "multi_monitor_arbiter.h"
+#include "non_claiming_buffer_provider.h"
 #include <mir/compositor/buffer_stream.h>
 #include <mir/geometry/forward.h>
 #include <mir/graphics/buffer.h>
@@ -39,7 +40,7 @@ struct mc::MultiMonitorArbiter::Submission
 
 namespace
 {
-class TrackingSubmission : public mc::BufferStream::Submission
+class TrackingSubmission : public mc::BufferStream::Submission, public mc::NonClaimingBufferProvider
 {
 public:
     TrackingSubmission(
@@ -53,6 +54,11 @@ public:
     auto claim_buffer() -> std::shared_ptr<mg::Buffer> override
     {
         on_claimed();
+        return submission->buffer;
+    }
+
+    auto peek_buffer() const -> std::shared_ptr<mg::Buffer> override
+    {
         return submission->buffer;
     }
 
