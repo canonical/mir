@@ -243,7 +243,7 @@ void mi::CursorController::cursor_moved_to(float abs_x, float abs_y)
 {
     auto const new_location = geom::Point{geom::X{abs_x}, geom::Y{abs_y}};
 
-    bool image_changed;
+    bool image_changed{false};
     std::shared_ptr<ms::Surface> di;
     {
         auto const locked = state->lock();
@@ -336,7 +336,7 @@ void mi::CursorController::schedule_cursor_update()
 
 void mir::input::CursorController::image_set_to(std::shared_ptr<mg::CursorImage> new_image)
 {
-    bool image_changed;
+    bool image_changed{false};
     {
         auto const locked = state->lock();
         locked->default_image = new_image;
