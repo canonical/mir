@@ -4,6 +4,7 @@ on:
   push:
     branches:
     - main
+    - test-tics
     paths-ignore:
     - ".github/**"
     - "!.github/workflows/tics.yml"
@@ -33,11 +34,6 @@ on:
         description: "Comma-separated list of metrics to not be calculated."
         required: false
         default: ""
-
-concurrency:
-  # Group and interrupt pull requests and merge queue runs, everything else needs to queue
-  group: ${{ github.workflow }}-${{ contains(fromJSON('["pull_request", "merge_group"]'), github.event_name) && github.ref || 'qserver' }}
-  cancel-in-progress: ${{ contains(fromJSON('["pull_request", "merge_group"]'), github.event_name) }}
 
 permissions: {}
 
@@ -89,6 +85,11 @@ jobs:
 
     - name: Set up the package proxy
       uses: ./.github/actions/package-proxy
+
+    - name: Setup tmate session
+      uses: canonical/action-tmate@bda82e73586a62bf621881aab872a527c8a46e2d # main @ 2026.03.02
+      with:
+        limit-access-to-actor: true
 
     - name: Install dependencies
       run: |
