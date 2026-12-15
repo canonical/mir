@@ -28,11 +28,16 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <cmath>
 #include <initializer_list>
 #include <memory>
+#include <numeric>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <thread>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -43,33 +48,171 @@ namespace mrl = mir::report::logging;
 
 namespace
 {
-auto compute_statistics(mrl::CompositorReport::FrameStatistics const& statistics) -> std::pair<double, double>
+struct Distribution
 {
-    auto const fps = statistics.frames / std::chrono::duration<double>(statistics.elapsed).count();
-    auto const render_time =
-        std::chrono::duration<double, std::milli>(statistics.render_time).count() / statistics.frames;
-    return {fps, render_time};
-}
+    explicit Distribution(std::vector<double> values)
+    {
+        if (values.empty())
+            throw std::invalid_argument{"Cannot summarise an empty set of performance measurements"};
+
+        std::ranges::sort(values);
+        mean = std::accumulate(values.begin(), values.end(), 0.0) / values.size();
+        min = values.front();
+        max = values.back();
+        p99 = values[static_cast<std::size_t>(std::ceil(0.99 * values.size())) - 1];
+        double squared_deviations{0};
+        for (auto const value : values)
+            squared_deviations += (value - mean) * (value - mean);
+        stddev = std::sqrt(squared_deviations / values.size());
+    }
+
+    double mean;
+    double min;
+    double max;
+    double p99;
+    double stddev;
+};
+
+struct Measurements
+{
+    mir::time::Duration elapsed{};
+    std::vector<double> completed_at{};
+    std::vector<double> frame_times{};
+    std::vector<double> render_times{};
+    std::vector<double> latencies{};
+
+    auto framerates() const -> std::vector<double>
+    {
+        auto const seconds = std::chrono::duration<double>{elapsed}.count();
+        if (seconds <= 0)
+            throw std::invalid_argument{"Performance measurement duration must be positive"};
+
+        // Equal, roughly one-second windows avoid an arbitrarily short final sample.
+        auto const count = std::max(std::size_t{1}, static_cast<std::size_t>(seconds));
+        auto const interval = seconds / count;
+        std::vector<double> rates(count);
+        for (auto const completion : completed_at)
+            rates.at(std::min(count - 1, static_cast<std::size_t>(completion / interval))) += 1 / interval;
+        return rates;
+    }
+};
 
 class CollectingCompositorReport : public mrl::CompositorReport
 {
 public:
-    using mrl::CompositorReport::CompositorReport;
-
-    auto latest_statistics() const -> std::optional<FrameStatistics>
+    CollectingCompositorReport(
+        std::shared_ptr<mir::logging::Logger> const& logger,
+        std::shared_ptr<mir::time::Clock> const& clock) :
+        mrl::CompositorReport{logger, clock},
+        clock{clock}
     {
-        return *statistics.lock();
+    }
+
+    void start_collection()
+    {
+        auto const locked = state.lock();
+        *locked = State{.collecting = true, .start = clock->now()};
+    }
+
+    auto stop_collection() -> Measurements
+    {
+        auto const locked = state.lock();
+        locked->collecting = false;
+        locked->measurements.elapsed = clock->now() - locked->start;
+        return std::move(locked->measurements);
+    }
+
+    void scheduled() override
+    {
+        {
+            auto const locked = state.lock();
+            if (locked->collecting)
+                locked->scheduled = clock->now();
+        }
+        mrl::CompositorReport::scheduled();
+    }
+
+    void began_frame(SubCompositorId id) override
+    {
+        {
+            auto const locked = state.lock();
+            if (locked->collecting)
+            {
+                auto& frame = locked->displays[id];
+                frame.began = clock->now();
+                frame.render_time.reset();
+                frame.latency = locked->scheduled.transform(
+                    [&](auto const scheduled) { return milliseconds(*frame.began - scheduled); });
+            }
+        }
+        mrl::CompositorReport::began_frame(id);
+    }
+
+    void rendered_frame(SubCompositorId id) override
+    {
+        {
+            auto const locked = state.lock();
+            if (locked->collecting)
+            {
+                auto& frame = locked->displays[id];
+                if (frame.began)
+                    frame.render_time = milliseconds(clock->now() - *frame.began);
+            }
+        }
+        mrl::CompositorReport::rendered_frame(id);
+    }
+
+    void finished_frame(SubCompositorId id) override
+    {
+        {
+            auto const locked = state.lock();
+            if (locked->collecting)
+            {
+                auto& frame = locked->displays[id];
+                if (frame.began)
+                {
+                    auto const now = clock->now();
+                    auto& measurements = locked->measurements;
+                    measurements.completed_at.push_back(std::chrono::duration<double>{now - locked->start}.count());
+                    if (frame.previous_finish)
+                        measurements.frame_times.push_back(milliseconds(now - *frame.previous_finish));
+                    if (frame.render_time)
+                        measurements.render_times.push_back(*frame.render_time);
+                    if (frame.latency)
+                        measurements.latencies.push_back(*frame.latency);
+                    frame.previous_finish = now;
+                    frame.began.reset();
+                }
+            }
+        }
+        mrl::CompositorReport::finished_frame(id);
     }
 
 private:
-    void report_statistics(SubCompositorId id, FrameStatistics const& sample) override
+    static auto milliseconds(mir::time::Duration duration) -> double
     {
-        mrl::CompositorReport::report_statistics(id, sample);
-        if (sample.frames > 0 && sample.elapsed > 0us)
-            *statistics.lock() = sample;
+        return std::chrono::duration<double, std::milli>{duration}.count();
     }
 
-    mir::Synchronised<std::optional<FrameStatistics>> statistics;
+    struct Frame
+    {
+        std::optional<mir::time::Timestamp> began;
+        std::optional<mir::time::Timestamp> previous_finish;
+        std::optional<double> render_time;
+        std::optional<double> latency;
+    };
+
+    struct State
+    {
+        bool collecting{false};
+        mir::time::Timestamp start{};
+        std::optional<mir::time::Timestamp> scheduled{};
+        std::unordered_map<SubCompositorId, Frame> displays{};
+        Measurements measurements{};
+    };
+
+    std::shared_ptr<mir::time::Clock> const clock;
+    mir::Synchronised<State> state;
 };
 
 struct CompositorPerformance : testing::Test, mtf::AsyncServerRunner
@@ -119,13 +262,40 @@ TEST_F(CompositorPerformance, regression_test_1563287)
     spawn_clients({"mir_demo_client_wayland", "mir_demo_client_wayland_egl_spinner",
                    "mir_demo_client_wayland", "mir_demo_client_wayland_egl_spinner",
                    "mir_demo_client_wayland", "mir_demo_client_wayland_egl_spinner"});
+    ASSERT_FALSE(HasFatalFailure());
+    std::this_thread::sleep_for(2s);
+    report->start_collection();
     std::this_thread::sleep_for(10s);
 
-    auto const statistics = report->latest_statistics();
-    ASSERT_TRUE(statistics) << "No compositor performance sample received";
-    auto const [compositor_fps, compositor_render_time] = compute_statistics(*statistics);
-    RecordProperty("framerate", std::to_string(compositor_fps));
-    RecordProperty("render_time", std::to_string(compositor_render_time));
-    EXPECT_GE(compositor_fps, 0);
-    EXPECT_GT(compositor_render_time, 0);
+    auto const measurements = report->stop_collection();
+    ASSERT_FALSE(measurements.completed_at.empty()) << "No compositor performance sample received";
+    ASSERT_FALSE(measurements.frame_times.empty()) << "Not enough completed frames to measure frame times";
+    ASSERT_FALSE(measurements.render_times.empty()) << "No rendered frames measured";
+    ASSERT_FALSE(measurements.latencies.empty()) << "No scheduling latency measured";
+
+    auto const rates = measurements.framerates();
+    Distribution const framerate{rates};
+    Distribution const frame_time{measurements.frame_times};
+    Distribution const render_time{measurements.render_times};
+    Distribution const latency{measurements.latencies};
+    auto const seconds = std::chrono::duration<double>{measurements.elapsed}.count();
+    auto const fps = measurements.completed_at.size() / seconds;
+
+    RecordProperty("framerate", std::to_string(fps));
+    RecordProperty("framerate_min", std::to_string(framerate.min));
+    RecordProperty("framerate_max", std::to_string(framerate.max));
+    RecordProperty("framerate_stddev", std::to_string(framerate.stddev));
+    RecordProperty("frame_time_p99", std::to_string(frame_time.p99));
+    RecordProperty("frame_time_max", std::to_string(frame_time.max));
+    RecordProperty("frame_time_stddev", std::to_string(frame_time.stddev));
+    RecordProperty("render_time", std::to_string(render_time.mean));
+    RecordProperty("render_time_p99", std::to_string(render_time.p99));
+    RecordProperty("render_time_max", std::to_string(render_time.max));
+    RecordProperty("render_time_stddev", std::to_string(render_time.stddev));
+    RecordProperty("latency", std::to_string(latency.mean));
+    RecordProperty("frames", std::to_string(measurements.completed_at.size()));
+    RecordProperty("samples", std::to_string(rates.size()));
+    RecordProperty("measured_duration", std::to_string(seconds));
+    EXPECT_GT(fps, 0);
+    EXPECT_GT(render_time.mean, 0);
 }

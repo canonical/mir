@@ -172,6 +172,36 @@ System Manifest:
  Press (T) to start Testing                               Shortcuts: y/n
 ```
 
+#### Compositor performance results
+
+`CompositorPerformance.regression_test_1563287` allows a two-second warmup after
+launching its clients, then measures for ten seconds. Collection stops before
+client and server teardown. Its GTest report contains these properties:
+
+| Properties                                                                | Meaning                                                                                                    |
+| ------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `framerate`                                                               | Total completed display frames divided by the measured wall-clock duration                                 |
+| `framerate_min`, `framerate_max`, `framerate_stddev`                      | FPS distribution across equal, roughly one-second windows, including windows with no frames                |
+| `frame_time_p99`, `frame_time_max`, `frame_time_stddev`                   | Distribution of times between consecutive completed frames on the same display, in milliseconds            |
+| `render_time`, `render_time_p99`, `render_time_max`, `render_time_stddev` | Mean and distribution of per-frame rendering times, in milliseconds; excludes frames that bypass rendering |
+| `latency`                                                                 | Mean time from the latest compositor scheduling notification to frame start, in milliseconds               |
+| `frames`, `samples`, `measured_duration`                                  | Completed display frame count, FPS window count, and measured duration in seconds                          |
+
+Results combine all displays. Consequently, `framerate` counts display frames
+per second, not refresh cycles shared by multiple displays. Frame-time intervals
+never span different displays. Frames crossing the measurement boundaries are
+excluded, and the first completed frame on each display establishes its
+frame-time baseline. A trailing stall reduces FPS even if no further frame
+finishes; frame-time statistics describe only completed frame intervals.
+Standard deviations describe the measured population; p99 uses the nearest-rank
+percentile.
+
+The existing `framerate` and `render_time` properties now describe the whole
+measurement rather than the last reported interval. Account for this change
+when comparing historical results. The test checks that measurements are
+available and that mean FPS and rendering time are positive; it does not impose
+a hardware-dependent performance threshold.
+
 ### The snap test plan
 
 This test plan is primarily intended for the Mir team, allowing us to test updates to the snaps we maintain:
