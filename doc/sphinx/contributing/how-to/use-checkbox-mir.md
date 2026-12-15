@@ -176,7 +176,7 @@ System Manifest:
 
 `CompositorPerformance.regression_test_1563287` allows a two-second warmup after
 launching its clients, then measures for ten seconds. Collection stops before
-client and server teardown. Its GTest report contains these properties:
+client and server shutdown. Its Google Test report contains these properties:
 
 | Properties                                                                | Meaning                                                                                                    |
 | ------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
