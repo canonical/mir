@@ -21,6 +21,9 @@
 #include <mir/options/option.h>
 #include <mir/server.h>
 
+#include <memory>
+#include <string>
+
 #include <gio/gio.h>
 #include <systemd/sd-daemon.h>
 
@@ -57,7 +60,6 @@ void miral::SystemdIntegration::notify_started(mir::Server& server) const
         GVariantBuilder builder{};
 
         g_variant_builder_init(&builder, G_VARIANT_TYPE("as"));
-        std::vector<std::string> env;
         if (auto const wayland_display = server.wayland_display())
         {
             auto entry = "WAYLAND_DISPLAY=" + wayland_display.value();

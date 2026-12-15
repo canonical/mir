@@ -211,7 +211,7 @@ TEST_F(SystemdIntegration, environment_not_published_without_command_line_option
     server->add_server_init(integration);
     server->start_server();
 
-    std::this_thread::sleep_for(100ms);
+    std::this_thread::sleep_for(1s);
     auto const env = sysd->environment();
     EXPECT_THAT(env, IsEmpty());
 }

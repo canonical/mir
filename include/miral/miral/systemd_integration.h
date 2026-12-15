@@ -21,6 +21,13 @@ namespace mir { class Server; }
 
 namespace miral
 {
+/// Integrates a compositor with the systemd user session.
+///
+/// When enabled with `--systemd=1`, publishes the compositor's
+/// display socket names to the systemd user manager and sends the
+/// service readiness notification.
+///
+/// \remark Since MirAL 6.2
 class SystemdIntegration
 {
 public:
