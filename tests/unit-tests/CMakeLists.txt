@@ -129,6 +129,7 @@ mir_add_wrapped_executable(mir_unit_tests NOINSTALL
 target_include_directories(mir_unit_tests PRIVATE
   ${CMAKE_SOURCE_DIR}
   ${PROJECT_SOURCE_DIR}/src/include/server
+  ${PROJECT_SOURCE_DIR}/src/server
   ${CMAKE_BINARY_DIR}/src/server/console
 )
 

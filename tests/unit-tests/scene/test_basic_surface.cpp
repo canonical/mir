@@ -17,6 +17,7 @@
 
 #include <mir/graphics/drm_formats.h>
 #include <mir/scene/basic_surface.h>
+#include "src/server/scene/rendering_tracker.h"
 #include "src/server/scene/surface_change_notification.h"
 
 #include <mir/frontend/event_sink.h>
@@ -1732,4 +1733,71 @@ TEST_F(BasicSurfaceTest, setting_mirror_mode_results_in_renderable_with_same_mir
     auto renderables = surface.generate_renderables(this).first;
     EXPECT_THAT(renderables.size(), Eq(1));
     EXPECT_THAT(renderables[0]->mirror_mode(), mir_mirror_mode_horizontal);
+}
+
+TEST_F(BasicSurfaceTest, composition_version_changes_on_renderable_property_changes)
+{
+    using namespace testing;
+
+    auto const expect_increment = [&](auto&& change)
+    {
+        auto const before = ms::composition_version_for(&surface);
+        ASSERT_TRUE(before.has_value());
+        change();
+        auto const after = ms::composition_version_for(&surface);
+        ASSERT_TRUE(after.has_value());
+        EXPECT_THAT(*after, Gt(*before));
+    };
+
+    expect_increment([&] { surface.move_to({10, 20}); });
+    expect_increment([&] { surface.resize({20, 30}); });
+    expect_increment([&] { surface.set_alpha(0.5f); });
+    expect_increment([&] { surface.set_transformation(glm::mat4{2}); });
+    expect_increment([&] { surface.set_orientation(mir_orientation_left); });
+    expect_increment([&] { surface.set_mirror_mode(mir_mirror_mode_horizontal); });
+    expect_increment([&] { surface.set_clip_area(geom::Rectangle{{0, 0}, {10, 10}}); });
+    expect_increment([&] { surface.set_opaque_region(geom::Rectangles{{{0, 0}, {10, 10}}}); });
+    expect_increment([&] { surface.set_window_margins(geom::DeltaY{1}, geom::DeltaX{1}, geom::DeltaY{1}, geom::DeltaX{1}); });
+    expect_increment([&] { surface.set_visible_on_lock_screen(true); });
+    expect_increment([&] { surface.set_depth_layer(mir_depth_layer_always_on_top); });
+    expect_increment([&] { surface.set_streams(streams); });
+    expect_increment([&] { surface.hide(); });
+}
+
+TEST_F(BasicSurfaceTest, non_renderable_property_changes_do_not_invalidate_composition_version)
+{
+    using namespace testing;
+
+    auto const version = ms::composition_version_for(&surface);
+    ASSERT_TRUE(version.has_value());
+
+    surface.set_focus_state(mir_window_focus_state_focused);
+    surface.set_application_id("app");
+    surface.set_input_region({{{0, 0}, {1, 1}}});
+
+    EXPECT_THAT(ms::composition_version_for(&surface), Optional(Eq(*version)));
+}
+
+TEST_F(BasicSurfaceTest, snapshot_captures_composition_version_atomically)
+{
+    using namespace testing;
+
+    auto const [renderables, state] = surface.generate_renderables(this);
+    ASSERT_THAT(renderables, SizeIs(1));
+    auto const* provider = dynamic_cast<ms::CompositionMetadataProvider const*>(renderables[0].get());
+    ASSERT_THAT(provider, NotNull());
+    auto const captured = provider->composition_version();
+    ASSERT_TRUE(captured.has_value());
+
+    auto const current = ms::composition_version_for(&surface);
+    ASSERT_TRUE(current.has_value());
+    EXPECT_THAT(*captured, Eq(*current));
+
+    surface.move_to({10, 20});
+
+    // The existing snapshot keeps the version it captured with its state.
+    EXPECT_THAT(provider->composition_version(), Optional(Eq(*captured)));
+    auto const updated = ms::composition_version_for(&surface);
+    ASSERT_TRUE(updated.has_value());
+    EXPECT_THAT(*updated, Gt(*captured));
 }

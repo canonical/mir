@@ -17,12 +17,15 @@
 #include <mir/scene/surface_observer.h>
 #include "src/server/scene/rendering_tracker.h"
 #include <mir/test/doubles/mock_surface.h>
+#include <mir/test/doubles/stub_buffer.h>
 
 #include <gtest/gtest.h>
 #include <gmock/gmock.h>
 
 namespace mtd = mir::test::doubles;
 namespace mc = mir::compositor;
+namespace mg = mir::graphics;
+namespace ms = mir::scene;
 
 namespace
 {
@@ -150,4 +153,95 @@ TEST_F(RenderingTrackerTest, throws_when_passed_inactive_compositor_id)
     EXPECT_THROW({
         tracker.rendered_in(compositor_id2);
     }, std::logic_error);
+}
+
+TEST_F(RenderingTrackerTest, composited_in_tracks_generation_per_stream_and_compositor)
+{
+    using namespace testing;
+
+    void const* const stream1 = &tracker;
+    void const* const stream2 = &compositor_id1;
+    auto const buffer = std::make_shared<mtd::StubBuffer>();
+    auto const submission = std::make_shared<int>(1);
+    auto const other_submission = std::make_shared<int>(2);
+    ms::CompositionKey const key{submission, 5, 0};
+    tracker.composited_in(compositor_id1, stream1, 7, key, buffer);
+    tracker.composited_in(compositor_id1, stream2, 9, key, buffer);
+    tracker.composited_in(compositor_id2, stream1, 9, key, buffer);
+
+    EXPECT_THAT(tracker.last_composited_in(compositor_id1, stream1, key, buffer), Optional(Eq(7)));
+    EXPECT_THAT(tracker.last_composited_in(compositor_id1, stream2, key, buffer), Optional(Eq(9)));
+    EXPECT_THAT(tracker.last_composited_in(compositor_id2, stream1, key, buffer), Optional(Eq(9)));
+    EXPECT_THAT(tracker.last_composited_in(compositor_id1, stream1, ms::CompositionKey{other_submission, 5, 0}, buffer), Eq(std::nullopt));
+    EXPECT_THAT(tracker.last_composited_in(compositor_id1, stream1, ms::CompositionKey{nullptr, 5, 0}, buffer), Eq(std::nullopt));
+    EXPECT_THAT(tracker.last_composited_in(compositor_id1, stream1, ms::CompositionKey{submission, 6, 0}, buffer), Eq(std::nullopt));
+    EXPECT_THAT(tracker.last_composited_in(compositor_id1, stream1, ms::CompositionKey{submission, 5, 1}, buffer), Eq(std::nullopt));
+    EXPECT_THAT(tracker.last_composited_in(compositor_id2, stream2, key, buffer), Eq(std::nullopt));
+}
+
+TEST_F(RenderingTrackerTest, active_compositors_prunes_inactive_and_reused_ids)
+{
+    using namespace testing;
+
+    void const* const stream = &tracker;
+    auto const buffer = std::make_shared<mtd::StubBuffer>();
+    auto const submission = std::make_shared<int>(1);
+    ms::CompositionKey const key{submission, 5, 0};
+    tracker.active_compositors({compositor_id1});
+    tracker.composited_in(compositor_id1, stream, 7, key, buffer);
+    tracker.composited_in(compositor_id2, stream, 9, key, buffer);
+
+    tracker.active_compositors({compositor_id1, compositor_id2});
+    EXPECT_THAT(tracker.last_composited_in(compositor_id1, stream, key, buffer), Optional(Eq(7)));
+    EXPECT_THAT(tracker.last_composited_in(compositor_id2, stream, key, buffer), Eq(std::nullopt));
+
+    tracker.active_compositors({compositor_id1});
+    EXPECT_THAT(tracker.last_composited_in(compositor_id1, stream, key, buffer), Optional(Eq(7)));
+
+    tracker.active_compositors({});
+    tracker.active_compositors({compositor_id1});
+    EXPECT_THAT(tracker.last_composited_in(compositor_id1, stream, key, buffer), Eq(std::nullopt));
+}
+
+TEST_F(RenderingTrackerTest, different_or_expired_buffer_invalidates_generation)
+{
+    using namespace testing;
+
+    void const* const stream = &tracker;
+    auto buffer = std::make_shared<mtd::StubBuffer>();
+    auto const other_buffer = std::make_shared<mtd::StubBuffer>();
+    auto const submission = std::make_shared<int>(1);
+    ms::CompositionKey const key{submission, 5, 0};
+    tracker.composited_in(compositor_id1, stream, 7, key, buffer);
+
+    EXPECT_THAT(tracker.last_composited_in(compositor_id1, stream, key, buffer), Optional(Eq(7)));
+    EXPECT_THAT(tracker.last_composited_in(compositor_id1, stream, key, other_buffer), Eq(std::nullopt));
+
+    std::weak_ptr<mg::Buffer> const weak_buffer = buffer;
+    buffer.reset();
+    ASSERT_TRUE(weak_buffer.expired());
+    EXPECT_THAT(tracker.last_composited_in(compositor_id1, stream, key, buffer), Eq(std::nullopt));
+}
+
+TEST_F(RenderingTrackerTest, expired_submission_identity_invalidates_generation)
+{
+    using namespace testing;
+
+    void const* const stream = &tracker;
+    auto const buffer = std::make_shared<mtd::StubBuffer>();
+    std::weak_ptr<void const> weak_submission;
+    {
+        auto const submission = std::make_shared<int>(1);
+        weak_submission = submission;
+        ms::CompositionKey const key{submission, 5, 0};
+        tracker.composited_in(compositor_id1, stream, 7, key, buffer);
+        EXPECT_THAT(tracker.last_composited_in(compositor_id1, stream, key, buffer), Optional(Eq(7)));
+    }
+
+    // The record holds only a weak reference to the submission identity.
+    ASSERT_TRUE(weak_submission.expired());
+
+    auto const other_submission = std::make_shared<int>(2);
+    ms::CompositionKey const other_key{other_submission, 5, 0};
+    EXPECT_THAT(tracker.last_composited_in(compositor_id1, stream, other_key, buffer), Eq(std::nullopt));
 }

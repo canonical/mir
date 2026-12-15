@@ -16,6 +16,8 @@
 
 #include <mir/test/doubles/stub_buffer.h>
 #include "src/server/scene/surface_stack.h"
+#include "src/server/scene/rendering_tracker.h"
+#include <mir/compositor/stream.h>
 #include <mir/geometry/rectangle.h>
 #include <mir/scene/observer.h>
 #include <mir/scene/surface_scene.h>
@@ -33,10 +35,15 @@
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
-#include <memory>
-#include <stdexcept>
+#include <algorithm>
 #include <atomic>
+#include <cstddef>
+#include <functional>
 #include <future>
+#include <memory>
+#include <optional>
+#include <stdexcept>
+#include <string_view>
 
 namespace mc = mir::compositor;
 namespace mg = mir::graphics;
@@ -131,6 +138,19 @@ struct StubSurface : public ms::BasicSurface
     ms::Surface::RenderableState renderable_state{ms::Surface::RenderableState::Latest};
 };
 
+struct PlainRenderableSurface : StubSurface
+{
+    using StubSurface::StubSurface;
+
+    auto generate_renderables(mc::CompositorID) const
+        -> std::pair<mg::RenderableList, ms::Surface::RenderableState> override
+    {
+        return {{
+            std::make_shared<mtd::StubRenderable>(geom::Rectangle{{0, 0}, {10, 10}})},
+            ms::Surface::RenderableState::Latest};
+    }
+};
+
 struct MockSessionLockObserver : public ms::SessionLockObserver
 {
     MOCK_METHOD((void), on_lock, (), (override));
@@ -173,6 +193,50 @@ struct SurfaceStack : public ::testing::Test
     std::shared_ptr<mtd::FakeDisplayConfigurationObserverRegistrar> const display_config_registrar =
         std::make_shared<mtd::FakeDisplayConfigurationObserverRegistrar>();
 };
+
+auto submit_buffer(std::shared_ptr<mc::Stream> const& stream, std::shared_ptr<mg::Buffer> const& buffer)
+{
+    stream->submit_buffer(buffer, buffer->size(), {{0, 0}, geom::SizeD{buffer->size()}});
+}
+
+auto add_visible_surface(
+    ms::SurfaceStack& stack,
+    std::shared_ptr<mc::Stream> const& stream,
+    mir::Executor& executor,
+    std::shared_ptr<mg::Buffer> const& buffer = std::make_shared<mtd::StubBuffer>(geom::Size{10, 10}))
+    -> std::shared_ptr<StubSurface>
+{
+    auto const surface = std::make_shared<StubSurface>(stream, executor);
+    submit_buffer(stream, buffer);
+    stack.add_surface(surface, mi::InputReceptionMode::normal);
+    return surface;
+}
+
+void record_generation(ms::SurfaceStack& stack, mc::CompositorID cid, mc::CompositionGeneration generation)
+{
+    for (auto const& element : stack.scene_elements_for(cid))
+    {
+        // A real compositor draws (and therefore claims) the buffer before
+        // recording the generation.
+        (void)element->renderable()->buffer();
+        element->composited_in(generation);
+    }
+}
+
+auto last_generation(
+    ms::SurfaceStack& stack,
+    mc::CompositorID cid,
+    std::shared_ptr<mc::BufferStream> const& stream) -> std::optional<mc::CompositionGeneration>
+{
+    auto const elements = stack.scene_elements_for(cid);
+    auto const it = std::ranges::find_if(elements, [&](auto const& element)
+        {
+            return element->renderable()->id() == stream.get();
+        });
+    if (it == elements.end())
+        return std::nullopt;
+    return (*it)->last_composited_in();
+}
 
 }
 
@@ -858,12 +922,15 @@ TEST_F(SurfaceStack, overlays_appear_at_top_of_renderlist)
     stack.add_input_visualization(mt::fake_shared(r));
     stack.add_surface(stub_surface2, mi::InputReceptionMode::normal);
 
+    auto const elements = stack.scene_elements_for(compositor_id);
     EXPECT_THAT(
-        stack.scene_elements_for(compositor_id),
+        elements,
         ElementsAre(
             SceneElementForStream(stub_buffer_stream1),
             SceneElementForStream(stub_buffer_stream2),
             SceneElementForStream(mt::fake_shared(r))));
+    elements.back()->composited_in(5);
+    EXPECT_THAT(elements.back()->last_composited_in(), Eq(std::nullopt));
 }
 
 TEST_F(SurfaceStack, removed_overlays_are_removed)
@@ -1501,4 +1568,231 @@ TEST_F(SingleSurfaceScene, occludes_surface_when_unregistering_all_compositors_t
 
     scene->unregister_compositor(compositor_id2);
     scene->unregister_compositor(compositor_id3);
+}
+
+TEST_F(SingleSurfaceScene, scene_elements_do_not_record_composition_generation)
+{
+    using namespace testing;
+
+    auto const stream = std::make_shared<mc::Stream>();
+    auto const buffer = std::make_shared<mtd::StubBuffer>(geom::Size{10, 10});
+    stream->submit_buffer(buffer, buffer->size(), {{0, 0}, geom::SizeD{buffer->size()}});
+    auto const surface = std::make_shared<StubSurface>(stream, executor);
+    auto const scene = ms::create_surface_scene(surface);
+
+    auto const elements = scene->scene_elements_for(compositor_id);
+    ASSERT_THAT(elements, SizeIs(1));
+    elements[0]->composited_in(5);
+    EXPECT_THAT(elements[0]->last_composited_in(), Eq(std::nullopt));
+}
+
+
+TEST_F(SurfaceStack, composited_in_is_reported_by_next_scene_elements)
+{
+    using namespace testing;
+
+    mc::CompositorID const compositor_id2{&compositor_id};
+    auto const stream = std::make_shared<mc::Stream>();
+    add_visible_surface(stack, stream, executor);
+
+    ASSERT_THAT(stack.scene_elements_for(compositor_id), SizeIs(1));
+    EXPECT_THAT(last_generation(stack, compositor_id, stream), Eq(std::nullopt));
+
+    record_generation(stack, compositor_id, 5);
+    EXPECT_THAT(last_generation(stack, compositor_id, stream), Optional(Eq(5)));
+    EXPECT_THAT(last_generation(stack, compositor_id2, stream), Eq(std::nullopt));
+
+    record_generation(stack, compositor_id2, 7);
+    EXPECT_THAT(last_generation(stack, compositor_id, stream), Optional(Eq(5)));
+    EXPECT_THAT(last_generation(stack, compositor_id2, stream), Optional(Eq(7)));
+}
+
+TEST_F(SurfaceStack, resubmission_invalidates_generation)
+{
+    using namespace testing;
+
+    auto const stream = std::make_shared<mc::Stream>();
+    auto const buffer = std::make_shared<mtd::StubBuffer>(geom::Size{10, 10});
+    add_visible_surface(stack, stream, executor, buffer);
+
+    auto const elements = stack.scene_elements_for(compositor_id);
+    ASSERT_THAT(elements, SizeIs(1));
+    ASSERT_THAT(elements[0]->renderable()->buffer(), Eq(std::static_pointer_cast<mg::Buffer>(buffer)));
+    elements[0]->composited_in(5);
+    ASSERT_THAT(last_generation(stack, compositor_id, stream), Optional(Eq(5)));
+
+    // Same buffer object resubmitted, including the pool-reuse (ABA) case where
+    // the object is rewritten and submitted again.
+    buffer->written_pixels = {std::byte{0xAA}, std::byte{0xBB}};
+    submit_buffer(stream, buffer);
+
+    EXPECT_THAT(last_generation(stack, compositor_id, stream), Eq(std::nullopt));
+}
+
+
+TEST_F(SurfaceStack, submit_while_compositing_race_is_detected)
+{
+    using namespace testing;
+
+    auto const stream = std::make_shared<mc::Stream>();
+    auto const buffer1 = std::make_shared<mtd::StubBuffer>(geom::Size{10, 10});
+    add_visible_surface(stack, stream, executor, buffer1);
+
+    auto const elements = stack.scene_elements_for(compositor_id);
+    ASSERT_THAT(elements, SizeIs(1));
+    // The compositor draws and claims the first submission.
+    ASSERT_THAT(elements[0]->renderable()->buffer(), Eq(std::static_pointer_cast<mg::Buffer>(buffer1)));
+
+    // A client submits while the compositor is rendering the element.
+    submit_buffer(stream, std::make_shared<mtd::StubBuffer>(geom::Size{10, 10}));
+    elements[0]->composited_in(5);
+
+    EXPECT_THAT(last_generation(stack, compositor_id, stream), Eq(std::nullopt));
+}
+
+TEST_F(SurfaceStack, newer_buffer_available_is_not_recorded)
+{
+    using namespace testing;
+
+    auto const stream = std::make_shared<mc::Stream>();
+    auto const surface = add_visible_surface(stack, stream, executor);
+    surface->set_renderable_state(ms::Surface::RenderableState::NewerBufferAvailable);
+
+    auto const elements = stack.scene_elements_for(compositor_id);
+    ASSERT_THAT(elements, SizeIs(1));
+    ASSERT_THAT(elements[0]->state(), Eq(mc::SceneElement::SceneElementState::NewerBufferAvailable));
+    elements[0]->composited_in(5);
+
+    surface->set_renderable_state(ms::Surface::RenderableState::Latest);
+
+    EXPECT_THAT(last_generation(stack, compositor_id, stream), Eq(std::nullopt));
+}
+
+TEST_F(SurfaceStack, new_frame_on_one_stream_does_not_invalidate_other_stream)
+{
+    using namespace testing;
+
+    auto const parent_stream = std::make_shared<mc::Stream>();
+    auto const video_stream = std::make_shared<mc::Stream>();
+    auto const surface = std::make_shared<StubSurface>(parent_stream, executor);
+    surface->set_streams({{parent_stream, {}}, {video_stream, {}}});
+    submit_buffer(parent_stream, std::make_shared<mtd::StubBuffer>(geom::Size{10, 10}));
+    submit_buffer(video_stream, std::make_shared<mtd::StubBuffer>(geom::Size{10, 10}));
+    stack.add_surface(surface, mi::InputReceptionMode::normal);
+
+    record_generation(stack, compositor_id, 5);
+    ASSERT_THAT(last_generation(stack, compositor_id, parent_stream), Optional(Eq(5)));
+    ASSERT_THAT(last_generation(stack, compositor_id, video_stream), Optional(Eq(5)));
+
+    submit_buffer(video_stream, std::make_shared<mtd::StubBuffer>(geom::Size{10, 10}));
+
+    EXPECT_THAT(last_generation(stack, compositor_id, parent_stream), Optional(Eq(5)));
+    EXPECT_THAT(last_generation(stack, compositor_id, video_stream), Eq(std::nullopt));
+}
+
+TEST_F(SurfaceStack, property_change_between_scene_query_and_composited_in_invalidates_generation)
+{
+    using namespace testing;
+
+    auto const stream = std::make_shared<mc::Stream>();
+    auto const surface = add_visible_surface(stack, stream, executor);
+
+    auto const elements = stack.scene_elements_for(compositor_id);
+    ASSERT_THAT(elements, SizeIs(1));
+
+    // The property changes after the element captured the surface version but before
+    // the compositor records the generation.
+    surface->move_to({10, 20});
+    elements[0]->composited_in(5);
+
+    EXPECT_THAT(last_generation(stack, compositor_id, stream), Eq(std::nullopt));
+}
+
+
+TEST_F(SurfaceStack, renderable_without_private_providers_is_not_tracked)
+{
+    using namespace testing;
+
+    auto const stream = std::make_shared<mc::Stream>();
+    auto const surface = std::make_shared<PlainRenderableSurface>(stream, executor);
+    submit_buffer(stream, std::make_shared<mtd::StubBuffer>(geom::Size{10, 10}));
+    stack.add_surface(surface, mi::InputReceptionMode::normal);
+
+    auto const elements = stack.scene_elements_for(compositor_id);
+    ASSERT_THAT(elements, SizeIs(1));
+
+    elements[0]->composited_in(5);
+    EXPECT_THAT(elements[0]->last_composited_in(), Eq(std::nullopt));
+}
+
+TEST_F(SurfaceStack, reorder_during_draw_cannot_match_new_order)
+{
+    using namespace testing;
+
+    auto const stream1 = std::make_shared<mc::Stream>();
+    auto const stream2 = std::make_shared<mc::Stream>();
+    auto const surface1 = add_visible_surface(stack, stream1, executor);
+    auto const surface2 = add_visible_surface(stack, stream2, executor);
+
+    auto const old_elements = stack.scene_elements_for(compositor_id);
+    ASSERT_THAT(old_elements, SizeIs(2));
+
+    // Reorder while the old draw is still in flight, then let the old draw record.
+    stack.raise(surface1);
+    old_elements[0]->composited_in(5);
+    old_elements[1]->composited_in(5);
+
+    // The new order must not match the old draw's records.
+    EXPECT_THAT(last_generation(stack, compositor_id, stream1), Eq(std::nullopt));
+    EXPECT_THAT(last_generation(stack, compositor_id, stream2), Eq(std::nullopt));
+
+    // A fresh draw in the new order can be recorded and matched.
+    record_generation(stack, compositor_id, 6);
+    EXPECT_THAT(last_generation(stack, compositor_id, stream1), Optional(Eq(6)));
+    EXPECT_THAT(last_generation(stack, compositor_id, stream2), Optional(Eq(6)));
+}
+
+
+namespace
+{
+struct Reorder
+{
+    std::string_view name;
+    std::function<void(ms::SurfaceStack&, std::shared_ptr<ms::Surface> const&, std::shared_ptr<ms::Surface> const&)> apply;
+};
+
+class SurfaceStackReorder : public SurfaceStack, public testing::WithParamInterface<Reorder>
+{
+};
+
+TEST_P(SurfaceStackReorder, reorder_invalidates_generation)
+{
+    using namespace testing;
+
+    auto const stream1 = std::make_shared<mc::Stream>();
+    auto const stream2 = std::make_shared<mc::Stream>();
+    auto const surface1 = add_visible_surface(stack, stream1, executor);
+    auto const surface2 = add_visible_surface(stack, stream2, executor);
+
+    record_generation(stack, compositor_id, 5);
+    ASSERT_THAT(last_generation(stack, compositor_id, stream1), Optional(Eq(5)));
+    ASSERT_THAT(last_generation(stack, compositor_id, stream2), Optional(Eq(5)));
+
+    GetParam().apply(stack, surface1, surface2);
+
+    // At least one reordered surface must be invalidated so the compositor cannot
+    // reuse a framebuffer with the old stacking order.
+    EXPECT_TRUE(
+        !last_generation(stack, compositor_id, stream1) ||
+        !last_generation(stack, compositor_id, stream2));
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    SurfaceStackReorders,
+    SurfaceStackReorder,
+    testing::Values(
+        Reorder{"raise", [](ms::SurfaceStack& stack, auto const& surface1, auto const&) { stack.raise(surface1); }},
+        Reorder{"swap_z_order", [](ms::SurfaceStack& stack, auto const& surface1, auto const& surface2) { stack.swap_z_order({surface1}, {surface2}); }},
+        Reorder{"send_to_back", [](ms::SurfaceStack& stack, auto const&, auto const& surface2) { stack.send_to_back({surface2}); }}),
+    [](testing::TestParamInfo<Reorder> const& info) { return std::string{info.param.name}; });
 }
