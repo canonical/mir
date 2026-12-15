@@ -17,6 +17,7 @@
 #include <mir/geometry/forward.h>
 #include <mir/test/doubles/stub_buffer.h>
 #include "src/server/compositor/multi_monitor_arbiter.h"
+#include "src/server/compositor/submission_identity.h"
 
 #include <gtest/gtest.h>
 #include <gmock/gmock.h>
@@ -469,4 +470,35 @@ TEST_F(MultiMonitorArbiter, second_compositor_advances_schedule_after_both_aquir
     arbiter->submit_buffer(buffer, size, source);
     auto cbuffer4 = arbiter->compositor_acquire(&comp_id2).first->claim_buffer();
     EXPECT_THAT(cbuffer1, Not(IsSameBufferAs(cbuffer4)));
+}
+
+TEST_F(MultiMonitorArbiter, submission_identity_is_shared_across_compositors_and_renewed_on_resubmission)
+{
+    int comp_id1{0};
+    int comp_id2{0};
+
+    auto const identity_of = [](std::shared_ptr<mc::BufferStream::Submission> const& submission)
+    {
+        auto const identity = dynamic_cast<mc::SubmissionIdentity const*>(submission.get());
+        return identity ? identity->submission_identity() : nullptr;
+    };
+
+    auto [buffer, size, source] = default_submission_data_from_buffer(buffers[0]);
+    arbiter->submit_buffer(buffer, size, source);
+
+    auto first = arbiter->compositor_acquire(&comp_id1).first;
+    first->claim_buffer();
+    auto second = arbiter->compositor_acquire(&comp_id2).first;
+    second->claim_buffer();
+
+    // Both consumers see the same submission, so they must agree on its identity.
+    ASSERT_THAT(identity_of(first), NotNull());
+    EXPECT_EQ(identity_of(first), identity_of(second));
+
+    // Resubmitting the same buffer creates a new submission, and therefore a new identity.
+    arbiter->submit_buffer(buffer, size, source);
+    auto third = arbiter->compositor_acquire(&comp_id1).first;
+    third->claim_buffer();
+
+    EXPECT_NE(identity_of(first), identity_of(third));
 }
