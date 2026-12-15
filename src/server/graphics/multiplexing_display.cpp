@@ -280,20 +280,27 @@ auto mg::MultiplexingDisplay::apply_if_configuration_preserves_display_buffers(
 void mg::MultiplexingDisplay::configure(DisplayConfiguration const& conf)
 {
     auto const& real_conf = dynamic_cast<CompositeDisplayConfiguration const&>(conf);
+
+    // Snapshot every component before applying any change so a later
+    // configuration() failure cannot leave earlier components updated.
     std::vector<std::pair<mg::Display*, std::unique_ptr<mg::DisplayConfiguration>>> previous_configs;
+    previous_configs.reserve(displays.size());
+    for (auto i = 0u; i < displays.size(); ++i)
+    {
+        previous_configs.emplace_back(displays[i].get(), displays[i]->configuration());
+    }
 
     for (auto i = 0u; i < displays.size(); ++i)
     {
-        previous_configs.push_back(std::make_pair(displays[i].get(), displays[i]->configuration()));
         try
         {
             displays[i]->configure(*real_conf.components[i]);
         }
         catch (...)
         {
-            // The failed configure did not apply; do not roll that display back.
-            previous_configs.pop_back();
-
+            // configure() may have partially applied; roll every component
+            // back, including the one that threw.
+            bool restore_failed = false;
             for (auto saved_config = previous_configs.crbegin();
                  saved_config != previous_configs.crend();
                  ++saved_config)
@@ -304,10 +311,14 @@ void mg::MultiplexingDisplay::configure(DisplayConfiguration const& conf)
                 }
                 catch (...)
                 {
-                    BOOST_THROW_EXCEPTION((
-                        mg::Display::IncompleteConfigurationApplied{
-                            "Failure attempting to undo partially-applied configuration"}));
+                    restore_failed = true;
                 }
+            }
+            if (restore_failed)
+            {
+                BOOST_THROW_EXCEPTION((
+                    mg::Display::IncompleteConfigurationApplied{
+                        "Failure attempting to undo partially-applied configuration"}));
             }
             throw;
         }
