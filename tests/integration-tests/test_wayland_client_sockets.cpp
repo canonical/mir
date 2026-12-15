@@ -31,6 +31,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fcntl.h>
+#include <functional>
 #include <future>
 #include <memory>
 #include <optional>
@@ -69,6 +70,16 @@ public:
         runtime.emplace("XDG_RUNTIME_DIR", runtime_dir.c_str());
         display.emplace("WAYLAND_DISPLAY", "wayland-test");
         config = std::make_unique<AuthorizedServerConfiguration>();
+        constexpr auto inspection_extension = "test_client_socket_inspection";
+        config->add_wayland_extension(
+            inspection_extension,
+            [this](wl_display* display, auto const& run_on_mainloop) -> std::shared_ptr<void>
+            {
+                server_display = display;
+                run_on_wayland_mainloop = run_on_mainloop;
+                return {};
+            });
+        config->set_wayland_extension_policy(inspection_extension, [](auto const&, auto) { return true; });
         connector = std::static_pointer_cast<mf::WaylandConnector>(config->the_wayland_connector());
         connector->start();
     }
@@ -78,6 +89,7 @@ public:
         if (connector)
         {
             connector->stop();
+            run_on_wayland_mainloop = {};
             connector.reset();
         }
 
@@ -92,11 +104,15 @@ public:
     std::optional<mtf::TemporaryEnvironmentValue> display;
     std::unique_ptr<AuthorizedServerConfiguration> config;
     std::shared_ptr<mf::WaylandConnector> connector;
+    wl_display* server_display = nullptr;
+    std::function<void(std::function<void()>&&)> run_on_wayland_mainloop;
 };
 }
 
 TEST_F(WaylandClientSockets, both_overloads_return_close_on_exec_sockets)
 {
+    ASSERT_NE(server_display, nullptr);
+    ASSERT_TRUE(run_on_wayland_mainloop);
     EXPECT_CALL(*config->authorizer, connection_is_allowed(_)).Times(2).WillRepeatedly(Return(true));
     auto const calls = std::make_shared<std::atomic<int>>(0);
     mir::Fd const plain{connector->client_socket_fd()};
@@ -111,8 +127,8 @@ TEST_F(WaylandClientSockets, both_overloads_return_close_on_exec_sockets)
 
     auto checked = std::make_shared<std::promise<std::vector<int>>>();
     auto result = checked->get_future();
-    connector->run_on_wayland_display(
-        [checked](wl_display* display)
+    run_on_wayland_mainloop(
+        [checked, display = server_display]
         {
             std::vector<int> flags;
             wl_client* client;
