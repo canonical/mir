@@ -92,8 +92,8 @@ jobs:
 
     - name: Install dependencies
       run: |
-        sudo --preserve-env apt-add-repository --yes ppa:mir-team/dev
-        sudo --preserve-env apt-get install --yes --no-install-recommends \
+        sudo --preserve-env=NEEDRESTART_SUSPEND,DEBIAN_FRONTEND,http_proxy,https_proxy,HTTP_PROXY,HTTPS_PROXY apt-add-repository --yes ppa:mir-team/dev
+        sudo --preserve-env=NEEDRESTART_SUSPEND,DEBIAN_FRONTEND,http_proxy,https_proxy,HTTP_PROXY,HTTPS_PROXY apt-get install --yes --no-install-recommends \
           cargo \
           ccache \
           clang \
@@ -111,7 +111,7 @@ jobs:
           rust-clippy \
           xwayland
 
-        sudo --preserve-env apt-get build-dep --yes ./
+        sudo --preserve-env=NEEDRESTART_SUSPEND,DEBIAN_FRONTEND,http_proxy,https_proxy,HTTP_PROXY,HTTPS_PROXY apt-get build-dep --yes ./
 
         cargo install cargo-files
 
