@@ -547,6 +547,186 @@ TEST_F(SurfaceInputDispatcher, pointer_gesture_target_may_vanish_and_the_situati
     EXPECT_TRUE(dispatcher.dispatch(std::move(ev_3)));
 }
 
+TEST_F(SurfaceInputDispatcher, pointer_events_are_not_delivered_while_pointer_unusable)
+{
+    auto surface = scene.add_surface({{0, 0}, {5, 5}});
+
+    FakePointer pointer;
+
+    dispatcher.start();
+    EXPECT_TRUE(dispatcher.dispatch(pointer.move_to({1, 1})));
+    EXPECT_CALL(*surface, consume(mt::PointerLeaveEvent())).Times(1);
+    dispatcher.pointer_unusable();
+    Mock::VerifyAndClearExpectations(surface.get());
+
+    EXPECT_CALL(*surface, consume(_)).Times(0);
+
+    EXPECT_FALSE(dispatcher.dispatch(pointer.move_to({2, 2})));
+    EXPECT_FALSE(dispatcher.dispatch(pointer.press_button({2, 2})));
+    EXPECT_FALSE(dispatcher.dispatch(pointer.release_button({2, 2})));
+}
+
+TEST_F(SurfaceInputDispatcher, pointer_unusable_releases_pressed_buttons_before_leave)
+{
+    auto surface = scene.add_surface({{0, 0}, {5, 5}});
+    FakePointer pointer;
+    dispatcher.start();
+    EXPECT_TRUE(dispatcher.dispatch(pointer.press_button({1, 1})));
+    EXPECT_TRUE(dispatcher.dispatch(pointer.press_button({1, 1}, mir_pointer_button_secondary)));
+    Mock::VerifyAndClearExpectations(surface.get());
+
+    {
+        InSequence sequence;
+        EXPECT_CALL(*surface, consume(mt::ButtonUpEvent(1, 1)))
+            .WillOnce([](auto const& event)
+                {
+                    auto const* input = mir_event_get_input_event(event.get());
+                    auto const* pointer_event = mir_input_event_get_pointer_event(input);
+                    EXPECT_EQ(mir_pointer_event_buttons(pointer_event), 0);
+                });
+        EXPECT_CALL(*surface, consume(mt::PointerLeaveEvent())).Times(1);
+    }
+
+    dispatcher.pointer_unusable();
+    Mock::VerifyAndClearExpectations(surface.get());
+    EXPECT_CALL(*surface, consume(_)).Times(0);
+    EXPECT_FALSE(dispatcher.dispatch(pointer.release_button({1, 1})));
+    EXPECT_FALSE(dispatcher.dispatch(pointer.release_button({1, 1}, mir_pointer_button_secondary)));
+    Mock::VerifyAndClearExpectations(surface.get());
+
+    {
+        InSequence sequence;
+        EXPECT_CALL(*surface, consume(mt::PointerEnterEvent())).Times(1);
+        EXPECT_CALL(*surface, consume(mt::ButtonDownEvent(1, 1))).Times(1);
+    }
+    dispatcher.pointer_usable();
+    EXPECT_TRUE(dispatcher.dispatch(pointer.press_button({1, 1})));
+}
+
+TEST_F(SurfaceInputDispatcher, pointer_usable_does_not_restore_cancelled_buttons)
+{
+    auto surface = scene.add_surface({{0, 0}, {5, 5}});
+    FakePointer pointer;
+    dispatcher.start();
+    EXPECT_TRUE(dispatcher.dispatch(pointer.press_button({1, 1})));
+    dispatcher.pointer_unusable();
+
+    EXPECT_CALL(*surface, consume(mt::PointerEnterEvent()))
+        .WillOnce([](auto const& event)
+            {
+                auto const* pointer_event = mir_input_event_get_pointer_event(mir_event_get_input_event(event.get()));
+                EXPECT_EQ(mir_pointer_event_buttons(pointer_event), 0);
+            });
+    dispatcher.pointer_usable();
+}
+
+TEST_F(SurfaceInputDispatcher, hidden_pointer_motion_does_not_restore_cancelled_drag_buttons)
+{
+    auto surface = scene.add_surface({{0, 0}, {5, 5}});
+    FakePointer pointer;
+    dispatcher.start();
+    EXPECT_TRUE(dispatcher.dispatch(pointer.press_button({1, 1})));
+    dispatcher.disable_dispatch_to_gesture_owner([] {});
+    dispatcher.pointer_unusable();
+    EXPECT_FALSE(dispatcher.dispatch(pointer.move_to({2, 2})));
+
+    EXPECT_CALL(*surface, consume(mt::PointerEnterEvent()))
+        .WillOnce([](auto const& event)
+            {
+                auto const* pointer_event = mir_input_event_get_pointer_event(mir_event_get_input_event(event.get()));
+                EXPECT_EQ(mir_pointer_event_buttons(pointer_event), 0);
+            });
+    dispatcher.pointer_usable();
+}
+
+TEST_F(SurfaceInputDispatcher, pointer_unusable_releases_buttons_on_gesture_owner_after_target_changes)
+{
+    auto origin = scene.add_surface({{0, 0}, {5, 5}});
+    FakePointer pointer;
+    dispatcher.start();
+    EXPECT_TRUE(dispatcher.dispatch(pointer.press_button({1, 1})));
+    auto target = scene.add_surface({{0, 0}, {5, 5}});
+
+    auto surface_observer = std::dynamic_pointer_cast<ms::SurfaceObserver>(scene.observer);
+    ASSERT_THAT(surface_observer, NotNull());
+    surface_observer->content_resized_to(nullptr, {5, 5});
+    Mock::VerifyAndClearExpectations(origin.get());
+    Mock::VerifyAndClearExpectations(target.get());
+
+    EXPECT_CALL(*origin, consume(mt::ButtonUpEvent(1, 1))).Times(1);
+    EXPECT_CALL(*target, consume(mt::ButtonUpEvent(1, 1))).Times(0);
+    EXPECT_CALL(*target, consume(mt::PointerLeaveEvent())).Times(1);
+
+    dispatcher.pointer_unusable();
+}
+
+TEST_F(SurfaceInputDispatcher, pointer_usable_sends_enter_to_surface_under_last_pointer_position)
+{
+    auto surface = scene.add_surface({{0, 0}, {5, 5}});
+    auto another_surface = scene.add_surface({{5, 5}, {5, 5}});
+
+    FakePointer pointer;
+
+    dispatcher.start();
+    EXPECT_TRUE(dispatcher.dispatch(pointer.move_to({1, 1})));
+    dispatcher.pointer_unusable();
+    EXPECT_FALSE(dispatcher.dispatch(pointer.move_to({6, 6})));
+    Mock::VerifyAndClearExpectations(surface.get());
+
+    EXPECT_CALL(*surface, consume(_)).Times(0);
+    EXPECT_CALL(*another_surface, consume(mt::PointerEnterEvent())).Times(1);
+
+    dispatcher.pointer_usable();
+}
+
+TEST_F(SurfaceInputDispatcher, pointer_unusable_cancels_drag_without_drop)
+{
+    auto surface = scene.add_surface({{0, 0}, {5, 5}});
+    auto other_surface = scene.add_surface({{5, 0}, {5, 5}});
+    FakePointer pointer;
+    int ended_gestures{};
+
+    dispatcher.start();
+    EXPECT_TRUE(dispatcher.dispatch(pointer.press_button({1, 1})));
+    // Calling back into the dispatcher checks the callback runs without the dispatcher's lock held
+    dispatcher.disable_dispatch_to_gesture_owner([&]
+        {
+            ++ended_gestures;
+            dispatcher.set_focus(nullptr);
+        });
+    EXPECT_TRUE(dispatcher.dispatch(pointer.move_to({6, 1})));
+    Mock::VerifyAndClearExpectations(surface.get());
+    Mock::VerifyAndClearExpectations(other_surface.get());
+
+    EXPECT_CALL(*surface, consume(_)).Times(0);
+    EXPECT_CALL(*other_surface, consume(mt::ButtonUpEvent(1, 1))).Times(0);
+    EXPECT_CALL(*other_surface, consume(mt::PointerLeaveEvent())).Times(1);
+
+    dispatcher.pointer_unusable();
+
+    EXPECT_EQ(ended_gestures, 1);
+}
+
+TEST_F(SurfaceInputDispatcher, pointer_unusable_clears_drag_end_callback)
+{
+    auto surface = scene.add_surface({{0, 0}, {5, 5}});
+    FakePointer pointer;
+    int ended_gestures{};
+
+    dispatcher.start();
+    EXPECT_TRUE(dispatcher.dispatch(pointer.press_button({1, 1})));
+    dispatcher.disable_dispatch_to_gesture_owner([&] { ++ended_gestures; });
+    dispatcher.pointer_unusable();
+    dispatcher.pointer_usable();
+
+    FakePointer replacement_pointer;
+    dispatcher.dispatch(replacement_pointer.move_to({20, 20}));
+    dispatcher.dispatch(replacement_pointer.press_button({20, 20}));
+    dispatcher.dispatch(replacement_pointer.release_button({20, 20}));
+
+    EXPECT_EQ(ended_gestures, 1);
+}
+
 TEST_F(SurfaceInputDispatcher, touch_delivered_to_surface)
 {
     auto surface = scene.add_surface({{1, 1}, {1, 1}});
