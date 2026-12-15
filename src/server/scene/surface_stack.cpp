@@ -76,24 +76,33 @@ private:
     std::shared_ptr<mg::Renderable> const renderable_;
 };
 
+}
+
+namespace mir::scene
+{
 /**
  * A SurfaceDepthLayerObserver must not outlive the SurfaceStack it was created for
  */
-struct SurfaceDepthLayerObserver : ms::NullSurfaceObserver
+struct SurfaceDepthLayerObserver : NullSurfaceObserver
 {
-    SurfaceDepthLayerObserver(ms::SurfaceStack* stack)
+    SurfaceDepthLayerObserver(SurfaceStack* stack)
         : stack{stack}
     {
     }
 
-    void depth_layer_set_to(ms::Surface const* surface, MirDepthLayer /*z_index*/) override
+    void depth_layer_set_to(Surface const* surface, MirDepthLayer /*z_index*/) override
     {
         // move the surface to the top of it's new layer
         stack->raise(surface);
     }
 
+    void hidden_set_to(Surface const* /*surface*/, bool /*hide*/) override
+    {
+        stack->bump_order_epoch();
+    }
+
 private:
-    ms::SurfaceStack* stack;
+    SurfaceStack* stack;
 };
 }
 
@@ -116,10 +125,17 @@ ms::SurfaceStack::~SurfaceStack() noexcept(true)
     }
 }
 
+void ms::SurfaceStack::bump_order_epoch()
+{
+    RecursiveWriteLock lg(guard);
+    ++order_epoch_;
+}
+
 auto ms::SurfaceStack::scene_elements_for(mc::CompositorID id) -> mc::SceneElementSequence
 {
     RecursiveReadLock lg(guard);
 
+    auto const order_epoch = order_epoch_.load();
     mc::SceneElementSequence elements;
     for (auto const& layer : surface_layers)
     {
@@ -127,20 +143,12 @@ auto ms::SurfaceStack::scene_elements_for(mc::CompositorID id) -> mc::SceneEleme
         {
             if (surface_can_be_shown(surface) && surface->visible())
             {
-                auto [renderables, surface_state ] = surface->generate_renderables(id);
-                auto const state = surface_state == Surface::RenderableState::Latest ?
-                    mc::SceneElement::SceneElementState::Latest :
-                    mc::SceneElement::SceneElementState::NewerBufferAvailable;
-                for (auto& renderable : renderables)
-                {
-                    elements.emplace_back(
-                        std::make_shared<SurfaceSceneElement>(
-                            surface->name(),
-                            renderable,
-                            rendering_trackers[surface.get()],
-                            id,
-                            state));
-                }
+                append_surface_scene_elements(
+                    elements,
+                    surface,
+                    rendering_trackers[surface.get()],
+                    id,
+                    order_epoch);
             }
         }
     }
@@ -175,6 +183,7 @@ void ms::SurfaceStack::add_input_visualization(
     {
         RecursiveWriteLock lg(guard);
         overlays.push_back(overlay);
+        ++order_epoch_;
     }
     emit_scene_changed();
 }
@@ -191,6 +200,7 @@ void ms::SurfaceStack::remove_input_visualization(
             BOOST_THROW_EXCEPTION(std::runtime_error("Attempt to remove an overlay which was never added or which has been previously removed"));
         }
         overlays.erase(p);
+        ++order_epoch_;
     }
 
     emit_scene_changed();
@@ -207,6 +217,7 @@ void ms::SurfaceStack::add_surface(
 {
     {
         RecursiveWriteLock lg(guard);
+        ++order_epoch_;
         insert_surface_at_top_of_depth_layer(surface);
         create_rendering_tracker_for(surface);
         surface->register_interest(surface_observer, immediate_executor);
@@ -233,6 +244,7 @@ void ms::SurfaceStack::remove_surface(std::weak_ptr<Surface> const& surface)
             {
                 layer.erase(surface);
                 rendering_trackers.erase(keep_alive.get());
+                ++order_epoch_;
                 keep_alive->unregister_interest(*surface_observer);
                 found_surface = true;
                 break;
@@ -312,6 +324,7 @@ void ms::SurfaceStack::raise(Surface const* surface)
                 std::shared_ptr<Surface> surface_shared = *p;
                 layer.erase(p);
                 insert_surface_at_top_of_depth_layer(surface_shared);
+                ++order_epoch_;
                 affected_surfaces.insert(surface_shared);
                 break;
             }
@@ -363,6 +376,9 @@ void ms::SurfaceStack::raise(SurfaceSet const& ss)
             if (old_layer != layer)
                 surfaces_reordered = true;
         }
+
+        if (surfaces_reordered)
+            ++order_epoch_;
     }
 
     if (surfaces_reordered)
@@ -429,6 +445,8 @@ void ms::SurfaceStack::swap_z_order(SurfaceSet const& first, SurfaceSet const& s
                     return to_back.count(s2) == 0;
             });
         }
+
+        ++order_epoch_;
     }
 
     observers.surfaces_reordered(first);
@@ -463,6 +481,9 @@ void ms::SurfaceStack::send_to_back(const mir::scene::SurfaceSet &ss)
                 surfaces_reordered = true;
             }
         }
+
+        if (surfaces_reordered)
+            ++order_epoch_;
     }
 
     if (surfaces_reordered)
@@ -592,6 +613,7 @@ void ms::SurfaceStack::lock()
     bool temp = false;
     if (is_locked.compare_exchange_strong(temp, true))
     {
+        ++order_epoch_;
         mir::log_info("Session is now locked and listeners are being notified");
         emit_scene_changed();
         multiplexer.on_lock();
@@ -607,6 +629,7 @@ void ms::SurfaceStack::unlock()
     bool temp = true;
     if (is_locked.compare_exchange_strong(temp, false))
     {
+        ++order_epoch_;
         mir::log_info("Session is now unlocked and listeners are being notified");
         emit_scene_changed();
         multiplexer.on_unlock();

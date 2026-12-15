@@ -17,12 +17,15 @@
 #ifndef MIR_COMPOSITOR_COMPOSITOR_ID_H_
 #define MIR_COMPOSITOR_COMPOSITOR_ID_H_
 
+#include <cstdint>
+
 namespace mir
 {
 namespace compositor
 {
 
 using CompositorID = void const*;
+using CompositionGeneration = std::uint64_t;
 
 }
 }

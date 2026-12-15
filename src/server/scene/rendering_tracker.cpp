@@ -24,6 +24,7 @@
 
 namespace ms = mir::scene;
 namespace mc = mir::compositor;
+namespace mg = mir::graphics;
 
 ms::RenderingTracker::RenderingTracker(
     std::weak_ptr<ms::Surface> const& weak_surface)
@@ -58,12 +59,64 @@ void ms::RenderingTracker::active_compositors(std::set<mc::CompositorID> const& 
 {
     std::lock_guard lock{guard};
 
-    active_compositors_ = cids;
-
+    auto const previously_active = std::exchange(active_compositors_, cids);
+    std::erase_if(compositions, [&](auto const& entry)
+        {
+            auto const cid = entry.first.first;
+            return !cids.contains(cid) || !previously_active.contains(cid);
+        });
     remove_occlusions_for_inactive_compositors();
 
     if (occluded_in_all_active_compositors())
         configure_visibility(mir_window_visibility_occluded);
+}
+
+void ms::RenderingTracker::composited_in(
+    mc::CompositorID cid,
+    mg::Renderable::ID stream,
+    mc::CompositionGeneration generation,
+    CompositionKey key,
+    std::shared_ptr<mg::Buffer> const& buffer)
+{
+    std::lock_guard lock{guard};
+    compositions[{cid, stream}] = CompositionRecord{
+        generation,
+        key.submission,
+        key.surface_version,
+        key.order_epoch,
+        buffer};
+}
+
+auto ms::RenderingTracker::last_composited_in(
+    mc::CompositorID cid,
+    mg::Renderable::ID stream,
+    CompositionKey key,
+    std::shared_ptr<mg::Buffer> const& buffer) const -> std::optional<mc::CompositionGeneration>
+{
+    std::lock_guard lock{guard};
+
+    auto const it = compositions.find({cid, stream});
+    if (it == compositions.end())
+        return std::nullopt;
+
+    auto const& record = it->second;
+    if (record.surface_version != key.surface_version ||
+        record.order_epoch != key.order_epoch)
+        return std::nullopt;
+
+    auto const recorded_submission = record.submission.lock();
+    if (!recorded_submission || !key.submission ||
+        recorded_submission != key.submission ||
+        recorded_submission.owner_before(key.submission) ||
+        key.submission.owner_before(recorded_submission))
+        return std::nullopt;
+
+    auto const recorded_buffer = record.buffer.lock();
+    if (!recorded_buffer || recorded_buffer != buffer ||
+        recorded_buffer.owner_before(buffer) || buffer.owner_before(recorded_buffer))
+        return std::nullopt;
+
+    return record.generation;
 }
 
 bool ms::RenderingTracker::is_exposed_in(mc::CompositorID cid) const

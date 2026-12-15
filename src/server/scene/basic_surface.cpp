@@ -27,12 +27,17 @@
 
 #include <mir/scene/scene_report.h>
 
+#include "compositor/submission_providers.h"
+#include "rendering_tracker.h"
+
 #include <boost/throw_exception.hpp>
 
 #include <algorithm>
 #include <string_view>
 #include <latch>
+#include <mutex>
 #include <stdexcept>
+#include <unordered_map>
 
 namespace mc = mir::compositor;
 namespace ms = mir::scene;
@@ -42,6 +47,41 @@ namespace mf = mir::frontend;
 namespace mw = mir::wayland;
 namespace geom = mir::geometry;
 namespace mrs = mir::renderer::software;
+
+namespace
+{
+std::mutex composition_version_guard;
+std::unordered_map<ms::Surface const*, std::uint64_t> composition_versions;
+
+void register_composition_version(ms::Surface const* surface)
+{
+    std::lock_guard lock{composition_version_guard};
+    composition_versions[surface] = 0;
+}
+
+void unregister_composition_version(ms::Surface const* surface)
+{
+    std::lock_guard lock{composition_version_guard};
+    composition_versions.erase(surface);
+}
+
+void bump_composition_version(ms::Surface const* surface)
+{
+    std::lock_guard lock{composition_version_guard};
+    auto const it = composition_versions.find(surface);
+    if (it != composition_versions.end())
+        ++it->second;
+}
+}
+
+auto ms::composition_version_for(Surface const* surface) -> std::optional<std::uint64_t>
+{
+    std::lock_guard lock{composition_version_guard};
+    auto const it = composition_versions.find(surface);
+    if (it == composition_versions.end())
+        return std::nullopt;
+    return it->second;
+}
 
 class ms::BasicSurface::DisplayConfigurationEarlyListener :  public mg::NullDisplayConfigurationObserver
 {
@@ -220,6 +260,9 @@ ms::BasicSurface::BasicSurface(
     update_frame_posted_callbacks(*state);
     report->surface_created(this, state->surface_name);
     display_config_registrar->register_early_observer(display_config_monitor, immediate_executor);
+    // Register last so a throwing callback cannot leak an entry. The callbacks
+    // above do not mutate versioned surface state.
+    register_composition_version(this);
 }
 
 ms::BasicSurface::BasicSurface(
@@ -249,6 +292,7 @@ ms::BasicSurface::~BasicSurface() noexcept
     clear_frame_posted_callbacks(*state);
     report->surface_deleted(this, state->surface_name);
     display_config_registrar->unregister_interest(*display_config_monitor);
+    unregister_composition_version(this);
 }
 
 void ms::BasicSurface::register_interest(std::weak_ptr<SurfaceObserver> const& observer)
@@ -283,14 +327,22 @@ std::string ms::BasicSurface::name() const
 
 void ms::BasicSurface::move_to(geometry::Point const& top_left)
 {
-    synchronised_state.lock()->surface_rect.top_left = top_left;
+    {
+        auto state = synchronised_state.lock();
+        state->surface_rect.top_left = top_left;
+        bump_composition_version(this);
+    }
     observers->moved_to(this, top_left);
     linearised_track_outputs();
 }
 
 void ms::BasicSurface::set_hidden(bool hide)
 {
-    synchronised_state.lock()->hidden = hide;
+    {
+        auto state = synchronised_state.lock();
+        state->hidden = hide;
+        bump_composition_version(this);
+    }
     observers->hidden_set_to(this, hide);
 }
 
@@ -323,7 +375,9 @@ std::vector<geom::Rectangle> ms::BasicSurface::get_input_region() const
 
 void ms::BasicSurface::set_opaque_region(geom::Rectangles const& region)
 {
-    synchronised_state.lock()->opaque_region = region;
+    auto state = synchronised_state.lock();
+    state->opaque_region = region;
+    bump_composition_version(this);
 }
 
 void ms::BasicSurface::resize(geom::Size const& desired_size)
@@ -336,6 +390,7 @@ void ms::BasicSurface::resize(geom::Size const& desired_size)
     if (new_size != state->surface_rect.size)
     {
         state->surface_rect.size = new_size;
+        bump_composition_version(this);
         auto const content_size_ = content_size(*state);
 
         state.drop();
@@ -443,25 +498,41 @@ float mir::scene::BasicSurface::alpha() const
 void ms::BasicSurface::set_alpha(float alpha)
 {
     alpha = std::clamp(alpha, 0.f, 1.f);
-    synchronised_state.lock()->surface_alpha = alpha;
+    {
+        auto state = synchronised_state.lock();
+        state->surface_alpha = alpha;
+        bump_composition_version(this);
+    }
     observers->alpha_set_to(this, alpha);
 }
 
 void ms::BasicSurface::set_orientation(MirOrientation orientation)
 {
-    synchronised_state.lock()->orientation = orientation;
+    {
+        auto state = synchronised_state.lock();
+        state->orientation = orientation;
+        bump_composition_version(this);
+    }
     observers->orientation_set_to(this, orientation);
 }
 
 void ms::BasicSurface::set_mirror_mode(MirMirrorMode mirror_mode)
 {
-    synchronised_state.lock()->mirror_mode = mirror_mode;
+    {
+        auto state = synchronised_state.lock();
+        state->mirror_mode = mirror_mode;
+        bump_composition_version(this);
+    }
     observers->mirror_mode_set_to(this, mirror_mode);
 }
 
 void ms::BasicSurface::set_transformation(glm::mat4 const& t)
 {
-    synchronised_state.lock()->transformation_matrix = t;
+    {
+        auto state = synchronised_state.lock();
+        state->transformation_matrix = t;
+        bump_composition_version(this);
+    }
     observers->transformation_set_to(this, t);
 }
 
@@ -775,7 +846,9 @@ auto translate_opaque_region(
         });
 }
 //This class avoids locking for long periods of time by copying (or lazy-copying)
-class SurfaceSnapshot : public mg::Renderable
+class SurfaceSnapshot :
+    public mg::Renderable,
+    public ms::CompositionMetadataProvider
 {
 public:
     SurfaceSnapshot(
@@ -788,7 +861,8 @@ public:
         float alpha,
         mg::Renderable::ID id,
         ms::Surface const* surface,
-        std::optional<geom::Rectangles> opaque_region) :
+        std::optional<geom::Rectangles> opaque_region,
+        std::optional<std::uint64_t> composition_version) :
         entry{std::move(buffer)},
         alpha_{alpha},
         screen_position_{top_left, entry->size()},
@@ -799,7 +873,8 @@ public:
         id_{id},
         surface{surface},
         opaque_region_{translate_opaque_region(
-            opaque_region, mir::geometry::generic::as_displacement(screen_position_.top_left))}
+            opaque_region, mir::geometry::generic::as_displacement(screen_position_.top_left))},
+        composition_version_{composition_version}
     {
     }
 
@@ -851,6 +926,18 @@ public:
         return opaque_region_;
     }
 
+    auto composition_version() const -> std::optional<std::uint64_t> override
+    {
+        return composition_version_;
+    }
+
+    auto submission_metadata() const -> std::optional<mc::SubmissionMetadata> override
+    {
+        if (auto const* provider = dynamic_cast<mc::SubmissionMetadataProvider const*>(entry.get()))
+            return provider->submission_metadata();
+        return std::nullopt;
+    }
+
 private:
     std::shared_ptr<mc::BufferStream::Submission> const entry;
     float const alpha_;
@@ -862,6 +949,7 @@ private:
     mg::Renderable::ID const id_;
     ms::Surface const* surface;
     std::optional<geom::Rectangles> const opaque_region_;
+    std::optional<std::uint64_t> const composition_version_;
 };
 }
 
@@ -895,6 +983,7 @@ void ms::BasicSurface::set_streams(std::list<StreamInfo> const& s)
         auto state = synchronised_state.lock();
         clear_frame_posted_callbacks(*state);
         state->layers = s;
+        bump_composition_version(this);
         update_frame_posted_callbacks(*state);
         surface_top_left = state->surface_rect.top_left;
     }
@@ -905,6 +994,7 @@ auto ms::BasicSurface::generate_renderables(mc::CompositorID id) const
     -> std::pair<mg::RenderableList, RenderableState>
 {
     auto state = synchronised_state.lock();
+    auto const composition_version = composition_version_for(this);
     mg::RenderableList list;
 
     if (state->clip_area)
@@ -933,7 +1023,8 @@ auto ms::BasicSurface::generate_renderables(mc::CompositorID id) const
                 state->surface_alpha,
                 info.stream.get(),
                 this,
-                state->opaque_region));
+                state->opaque_region,
+                composition_version));
 
             if (submission_state != mc::BufferStream::SubmissionState::Latest)
                 buffer_state = RenderableState::NewerBufferAvailable;
@@ -964,7 +1055,11 @@ auto mir::scene::BasicSurface::depth_layer() const -> MirDepthLayer
 
 void mir::scene::BasicSurface::set_depth_layer(MirDepthLayer depth_layer)
 {
-    synchronised_state.lock()->depth_layer = depth_layer;
+    {
+        auto state = synchronised_state.lock();
+        state->depth_layer = depth_layer;
+        bump_composition_version(this);
+    }
     observers->depth_layer_set_to(this, depth_layer);
 }
 
@@ -975,7 +1070,9 @@ auto mir::scene::BasicSurface::visible_on_lock_screen() const -> bool
 
 void mir::scene::BasicSurface::set_visible_on_lock_screen(bool visible)
 {
-    synchronised_state.lock()->visible_on_lock_screen = visible;
+    auto state = synchronised_state.lock();
+    state->visible_on_lock_screen = visible;
+    bump_composition_version(this);
 }
 
 std::optional<geom::Rectangle> mir::scene::BasicSurface::clip_area() const
@@ -985,7 +1082,9 @@ std::optional<geom::Rectangle> mir::scene::BasicSurface::clip_area() const
 
 void mir::scene::BasicSurface::set_clip_area(std::optional<geom::Rectangle> const& area)
 {
-    synchronised_state.lock()->clip_area = area;
+    auto state = synchronised_state.lock();
+    state->clip_area = area;
+    bump_composition_version(this);
 }
 
 auto mir::scene::BasicSurface::focus_state() const -> MirWindowFocusState
@@ -1055,6 +1154,7 @@ void mir::scene::BasicSurface::set_window_margins(
         state->margins.left   = left;
         state->margins.bottom = bottom;
         state->margins.right  = right;
+        bump_composition_version(this);
 
         update_frame_posted_callbacks(*state);
 

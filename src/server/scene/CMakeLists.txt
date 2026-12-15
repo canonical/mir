@@ -29,6 +29,7 @@ target_include_directories(mirscene
     ${PROJECT_SOURCE_DIR}/include/server
   PRIVATE
     ${PROJECT_SOURCE_DIR}/src/include/server
+    ${PROJECT_SOURCE_DIR}/src/server
 )
 
 target_link_libraries(mirscene

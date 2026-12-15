@@ -21,6 +21,7 @@
 #include <mir/frontend/event_sink.h>
 #include <mir/graphics/drm_formats.h>
 #include "multi_threaded_compositor.h"
+#include "submission_providers.h"
 #include <boost/throw_exception.hpp>
 #include <algorithm>
 
@@ -39,7 +40,9 @@ struct mc::MultiMonitorArbiter::Submission
 
 namespace
 {
-class TrackingSubmission : public mc::BufferStream::Submission
+class TrackingSubmission :
+    public mc::BufferStream::Submission,
+    public mc::SubmissionMetadataProvider
 {
 public:
     TrackingSubmission(
@@ -69,6 +72,11 @@ public:
     auto pixel_format() const -> mg::DRMFormat override
     {
         return mg::DRMFormat::from_mir_format(submission->buffer->pixel_format());
+    }
+
+    auto submission_metadata() const -> std::optional<mc::SubmissionMetadata> override
+    {
+        return mc::SubmissionMetadata{std::shared_ptr<void const>{submission}, submission->buffer};
     }
 private:
     std::shared_ptr<mc::MultiMonitorArbiter::Submission> submission;

@@ -31,6 +31,7 @@
 #include <mir/observer_multiplexer.h>
 
 #include <atomic>
+#include <cstdint>
 #include <map>
 #include <memory>
 #include <set>
@@ -50,6 +51,7 @@ namespace scene
 class BasicSurface;
 class SceneReport;
 class RenderingTracker;
+struct SurfaceDepthLayerObserver;
 
 class Observers : public Observer, BasicObservers<Observer>
 {
@@ -135,8 +137,10 @@ public:
 
 
 private:
+    friend struct SurfaceDepthLayerObserver;
     SurfaceStack(const SurfaceStack&) = delete;
     SurfaceStack& operator=(const SurfaceStack&) = delete;
+    void bump_order_epoch();
     void create_rendering_tracker_for(std::shared_ptr<Surface> const&);
     void update_rendering_tracker_compositors();
     void insert_surface_at_top_of_depth_layer(std::shared_ptr<Surface> const& surface);
@@ -163,6 +167,15 @@ private:
     std::vector<std::weak_ptr<Surface>> focus_order;
     std::map<Surface*,std::shared_ptr<RenderingTracker>> rendering_trackers;
     std::set<compositor::CompositorID> registered_compositors;
+    /// Incremented on changes to the ordered scene membership: surface add/remove,
+    /// reordering, overlay add/remove, session lock/unlock, and surface hide/show.
+    /// Elements capture this epoch and composition records store it, so a reorder
+    /// conservatively invalidates all records from earlier scene queries. Changes
+    /// that leave the ordered membership unchanged (such as changing a surface's
+    /// streams or lock-screen visibility) do not bump this epoch, so consumers
+    /// must also compare the complete ordered membership and count rather than
+    /// relying on the epoch alone.
+    std::atomic<std::uint64_t> order_epoch_{0};
 
     std::vector<std::shared_ptr<graphics::Renderable>> overlays;
 

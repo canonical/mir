@@ -17,7 +17,10 @@
 #ifndef MIR_COMPOSITOR_SCENE_ELEMENT_H_
 #define MIR_COMPOSITOR_SCENE_ELEMENT_H_
 
+#include <mir/compositor/compositor_id.h>
+
 #include <memory>
+#include <optional>
 
 namespace mir
 {
@@ -44,6 +47,15 @@ public:
     virtual auto state() const -> SceneElementState = 0;
     virtual void rendered() = 0;
     virtual void occluded() = 0;
+
+    /// The generation in which this element was last composited for its
+    /// compositor, or nullopt if the element does not opt in or cannot prove
+    /// it is unchanged.
+    virtual auto last_composited_in() const -> std::optional<CompositionGeneration>
+    {
+        return std::nullopt;
+    }
+    virtual void composited_in(CompositionGeneration) {}
 
 protected:
     SceneElement() = default;
