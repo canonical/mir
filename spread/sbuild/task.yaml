@@ -54,6 +54,10 @@ execute: |
     # set host and build environment up
     source <( dpkg-architecture --print-set --host-arch ${ARCH} )
 
+    if [[ "${SPREAD_VARIANT}" == *"ubuntu"* && "${RELEASE}" == "devel" ]]; then
+      RELEASE=$(ubuntu-distro-info --devel)
+    fi
+
     DEBOOTSTRAP_SCRIPTS="/usr/share/debootstrap/scripts"
 
     MKSBUILD_OPTS=(
@@ -65,6 +69,8 @@ execute: |
 
     if [[ "${SPREAD_VARIANT}" == *"ubuntu"* ]]; then
       MKSBUILD_OPTS+=("--debootstrap-mirror=http://azure.archive.ubuntu.com/ubuntu/")
+      # Development releases may not be recognized as supported by debootstrap.
+      MKSBUILD_OPTS+=("--debootstrap-keyring=/usr/share/keyrings/ubuntu-archive-keyring.gpg")
       export SOURCES_SECURITY_URL=http://azure.archive.ubuntu.com/ubuntu/
     fi
 

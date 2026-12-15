@@ -45,6 +45,7 @@
 #include <mir/graphics/rendering_providers.h>
 #include <mir/frontend/wayland.h>
 
+#include <future>
 #include <optional>
 #include <sys/eventfd.h>
 #include <sys/stat.h>
@@ -182,6 +183,7 @@ struct ClientSocketPair
     auto operator=(ClientSocketPair const&) -> ClientSocketPair& = delete;
 
     enum { server, client, size };
+    // mir::Fd owns a shared descriptor but cannot release it to libwayland.
     int fds[size];
 };
 
@@ -451,11 +453,7 @@ mf::WaylandConnector::WaylandConnector(
 
     auto wayland_loop = wl_display_get_event_loop(display.get());
 
-    WlClient::setup_new_client_handler(
-        display.get(),
-        shell,
-        session_authorizer,
-        [this](WlClient& client)
+    WlClient::setup_new_client_handler(display.get(), shell, session_authorizer, [this](WlClient& client)
         {
             int const fd = wl_client_get_fd(client.raw_client());
             auto const handler_iter = connect_handlers.find(fd);
@@ -464,24 +462,8 @@ mf::WaylandConnector::WaylandConnector(
             {
                 auto callback = std::move(handler_iter->second);
                 connect_handlers.erase(handler_iter);
-
-                try
-                {
-                    callback(client.client_session());
-                }
-                catch (...)
-                {
-                    mir::log(
-                        mir::logging::Severity::error,
-                        MIR_LOG_COMPONENT,
-                        std::current_exception(),
-                        "Exception in Wayland client connection handler");
-                }
+                callback(client.client_session());
             }
-        },
-        [this](int fd)
-        {
-            connect_handlers.erase(fd);
         });
 
     pause_source = wl_event_loop_add_fd(wayland_loop, pause_signal, WL_EVENT_READABLE, &halt_eventloop, display.get());
@@ -506,12 +488,26 @@ catch (...)
 
 mf::WaylandConnector::~WaylandConnector()
 {
-    // The dispatch thread can still own idle callbacks that destroy clients.
-    if (dispatch_thread.joinable())
-        stop();
-
     wl_display_destroy_clients(display.get());
-    unbind_display(*allocator, display.get());
+
+    if (dispatch_thread.joinable())
+    {
+        auto cleanup_promise = std::make_shared<std::promise<void>>();
+        auto cleanup_done = cleanup_promise->get_future();
+        executor->spawn(
+            [cleanup_promise, this]()
+            {
+                unbind_display(*allocator, display.get());
+                cleanup_promise->set_value();
+            });
+        cleanup_done.get();
+
+        stop();
+    }
+    else
+    {
+        unbind_display(*allocator, display.get());
+    }
     wl_event_source_remove(pause_source);
 }
 

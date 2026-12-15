@@ -147,7 +147,7 @@ if (MIR_USE_PRECOMPILED_HEADERS)
   )
 endif()
 
-add_dependencies(mir_unit_tests GMock mirplatformgraphicsstub mirplatforminputstub)
+add_dependencies(mir_unit_tests GMock)
 
 set_target_properties(
   mir_unit_tests

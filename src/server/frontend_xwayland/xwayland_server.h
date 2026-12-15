@@ -38,7 +38,7 @@ class XWaylandSpawner;
 struct XWaylandProcessInfo
 {
     pid_t const pid;
-    Fd wayland_fd;
+    Fd const wayland_fd;
     Fd const x11_fd;
 };
 
@@ -60,7 +60,7 @@ private:
     XWaylandServer(XWaylandServer const&) = delete;
     XWaylandServer& operator=(XWaylandServer const&) = delete;
 
-    XWaylandProcessInfo xwayland;
+    XWaylandProcessInfo const xwayland;
     wl_client* const wayland_client{nullptr};
 
     mutable std::mutex mutex;
