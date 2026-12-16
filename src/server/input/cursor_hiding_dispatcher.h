@@ -52,7 +52,8 @@ class CursorHidingDispatcher :
 public:
     CursorHidingDispatcher(
         std::shared_ptr<InputDispatcher> const& next_dispatcher,
-        std::function<void(bool hidden)> set_cursor_hidden,
+        std::function<void()> hide_cursor,
+        std::function<void()> show_cursor,
         std::function<bool()> pointer_constrained,
         std::shared_ptr<time::Clock> const& clock,
         time::AlarmFactory& alarm_factory);
@@ -97,7 +98,8 @@ private:
     void alarm_fired_locked();
 
     std::shared_ptr<InputDispatcher> const next_dispatcher;
-    std::function<void(bool hidden)> const set_cursor_hidden;
+    std::function<void()> const hide_cursor;
+    std::function<void()> const show_cursor;
     std::function<bool()> const pointer_constrained;
     std::shared_ptr<time::Clock> const clock;
 

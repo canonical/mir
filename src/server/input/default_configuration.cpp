@@ -231,9 +231,11 @@ auto mir::DefaultServerConfiguration::the_cursor_hiding_dispatcher() -> std::sha
                     return surface && surface->confine_pointer_state() != mir_pointer_unconfined;
                 };
 
+            auto const cursor_controller = the_cursor_controller();
             auto const dispatcher = std::make_shared<mi::CursorHidingDispatcher>(
                 idle_poking_dispatcher,
-                [cursor_controller = the_cursor_controller()](bool hidden) { cursor_controller->set_hidden(hidden); },
+                [cursor_controller] { cursor_controller->hide(); },
+                [cursor_controller] { cursor_controller->show(); },
                 std::move(pointer_constrained),
                 the_clock(),
                 *the_main_loop());

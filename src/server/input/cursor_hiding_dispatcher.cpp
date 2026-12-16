@@ -51,12 +51,14 @@ private:
 
 mi::CursorHidingDispatcher::CursorHidingDispatcher(
     std::shared_ptr<InputDispatcher> const& next_dispatcher,
-    std::function<void(bool hidden)> set_cursor_hidden,
+    std::function<void()> hide_cursor,
+    std::function<void()> show_cursor,
     std::function<bool()> pointer_constrained,
     std::shared_ptr<time::Clock> const& clock,
     time::AlarmFactory& alarm_factory)
     : next_dispatcher{next_dispatcher},
-      set_cursor_hidden{std::move(set_cursor_hidden)},
+      hide_cursor{std::move(hide_cursor)},
+      show_cursor{std::move(show_cursor)},
       pointer_constrained{std::move(pointer_constrained)},
       clock{clock},
       threshold{default_reveal_threshold},
@@ -169,13 +171,13 @@ void mi::CursorHidingDispatcher::hide_locked()
     hidden = true;
     distance_moved = 0;
     alarm->cancel();
-    set_cursor_hidden(true);
+    hide_cursor();
 }
 
 void mi::CursorHidingDispatcher::show_locked()
 {
     hidden = false;
-    set_cursor_hidden(false);
+    show_cursor();
     schedule_alarm_locked();
 }
 

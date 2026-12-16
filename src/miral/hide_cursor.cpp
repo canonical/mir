@@ -56,11 +56,11 @@ struct miral::HideCursor::Self
         }
     };
 
-    template<typename Update>
-    void update(Update&& update)
+    template<typename Change>
+    void update(Change const& change)
     {
         auto const s = state.lock();
-        update(*s);
+        change(*s);
         s->apply();
     }
 
