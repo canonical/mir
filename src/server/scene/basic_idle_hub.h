@@ -35,17 +35,21 @@ class AlarmFactory;
 }
 namespace scene
 {
+class SessionLock;
+
 /// Users can register an IdleStateObserver to be notified after a given timeout using the IdleHub interface. This class
 /// keeps track of all registered observers and organizes them by timeout. It sets an alarm for the next timeout, and
 /// when the alarm fires it notifies the observer it is is now idle. When this class gets poked (generally by an input
 /// event), Mir is no longer considered to be idle and any idle observers get notified. After each poke the alarm gets
-/// rescheduled based on the first timeout.
+/// rescheduled based on the first timeout. Wake locks (see inhibit_idle()) suspend the timeouts, except while the
+/// session is locked.
 class BasicIdleHub : public IdleHub, public std::enable_shared_from_this<BasicIdleHub>
 {
 public:
     BasicIdleHub(
         std::shared_ptr<time::Clock> const& clock,
-        time::AlarmFactory& alarm_factory);
+        time::AlarmFactory& alarm_factory,
+        std::shared_ptr<SessionLock> const& session_lock);
 
     ~BasicIdleHub();
 
@@ -65,13 +69,18 @@ public:
     auto inhibit_idle() -> std::shared_ptr<IdleHub::WakeLock> override;
 
 private:
+    friend struct IdleHub::WakeLock;
+
     class AlarmCallback;
+    class SessionLockListener;
     struct Multiplexer;
     struct PendingRegistration;
 
     struct State
     {
         std::weak_ptr<IdleHub::WakeLock> wake_lock;
+        /// Wake locks are ignored while the session is locked
+        bool session_locked{false};
         /// Maps timeouts (times from last poke) to the multiplexers that need to be fired at those times.
         std::map<time::Duration, std::shared_ptr<Multiplexer>> timeouts;
         /// Should always be equal to timeouts.begin()->first, or nullopt if timeouts is empty. Only purpose is so we don't
@@ -84,13 +93,19 @@ private:
         std::optional<time::Duration> alarm_timeout;
     };
 
+    static auto inhibited(State const& state) -> bool;
     void poke_locked(State& state);
     void alarm_fired(State& state);
     void schedule_alarm(State& state, time::Timestamp current_time);
+    void wake_lock_released();
+    void on_session_lock();
+    void on_session_unlock();
 
     std::shared_ptr<time::Clock> const clock;
     std::unique_ptr<time::Alarm> const alarm;
     mir::Synchronised<State> synchronised_state;
+    std::shared_ptr<SessionLock> const session_lock;
+    std::shared_ptr<SessionLockListener> const session_lock_listener;
 };
 }
 }

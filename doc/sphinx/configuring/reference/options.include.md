@@ -113,7 +113,7 @@ Defaults to `0`.
 
 ### `idle-timeout-when-locked`
 
-Number of seconds Mir will remain idle before turning off the display when the session is locked, or 0 to keep the display on forever.
+Number of seconds Mir will remain idle before turning off the display when the session is locked, or 0 to keep the display on forever. Idle inhibitors are ignored while the session is locked.
 
 Defaults to `0`.
 

@@ -18,6 +18,7 @@
 #include <mir/time/alarm.h>
 #include <mir/time/alarm_factory.h>
 #include <mir/time/clock.h>
+#include <mir/scene/session_lock.h>
 #include <mir/lockable_callback.h>
 #include <mir/executor.h>
 #include <mir/fatal.h>
@@ -61,6 +62,27 @@ private:
     Synchronised<State>& synchronised_state;
     std::function<void(State& state)> const func;
     std::optional<Synchronised<State>::Locked> locked;
+};
+
+class ms::BasicIdleHub::SessionLockListener : public SessionLockObserver
+{
+public:
+    explicit SessionLockListener(BasicIdleHub* idle_hub) : idle_hub{idle_hub}
+    {
+    }
+
+    void on_lock() override
+    {
+        idle_hub->on_session_lock();
+    }
+
+    void on_unlock() override
+    {
+        idle_hub->on_session_unlock();
+    }
+
+private:
+    BasicIdleHub* const idle_hub;
 };
 
 struct ms::BasicIdleHub::Multiplexer: ObserverMultiplexer<IdleStateObserver>
@@ -122,19 +144,24 @@ struct ms::BasicIdleHub::PendingRegistration
 
 ms::BasicIdleHub::BasicIdleHub(
     std::shared_ptr<time::Clock> const& clock,
-    mt::AlarmFactory& alarm_factory)
+    mt::AlarmFactory& alarm_factory,
+    std::shared_ptr<SessionLock> const& session_lock)
     : clock{clock},
       alarm{alarm_factory.create_alarm(
           std::make_unique<AlarmCallback>(synchronised_state, [this](State& state)
               {
                   alarm_fired(state);
-              }))}
+              }))},
+      session_lock{session_lock},
+      session_lock_listener{std::make_shared<SessionLockListener>(this)}
 {
     poke();
+    session_lock->register_interest(session_lock_listener);
 }
 
 ms::BasicIdleHub::~BasicIdleHub()
 {
+    session_lock->unregister_interest(*session_lock_listener);
     alarm->cancel();
 }
 
@@ -171,7 +198,7 @@ void ms::BasicIdleHub::register_interest(
         // In case this changes the first timeout
         state->first_timeout = state->timeouts.begin()->first;
         // Check if the current alarm will overshoot the new timeout (or there isn't an alarm at all)
-        if (state->wake_lock.expired() && (!state->alarm_timeout || state->alarm_timeout.value() > timeout))
+        if (!inhibited(*state) && (!state->alarm_timeout || state->alarm_timeout.value() > timeout))
         {
             // The alarm will not be fired before we hit our timeout
             auto const current_time = clock->now() - state->poke_time;
@@ -214,9 +241,14 @@ void ms::BasicIdleHub::unregister_interest(IdleStateObserver const& observer)
         std::make_optional(state->timeouts.begin()->first);
 }
 
+auto ms::BasicIdleHub::inhibited(State const& state) -> bool
+{
+    return !state.session_locked && !state.wake_lock.expired();
+}
+
 void ms::BasicIdleHub::poke_locked(State& state)
 {
-    if (!state.wake_lock.expired())
+    if (inhibited(state))
     {
         return;
     }
@@ -279,9 +311,41 @@ void ms::BasicIdleHub::schedule_alarm(State& state, time::Timestamp current_time
     }
 }
 
+void ms::BasicIdleHub::wake_lock_released()
+{
+    auto state = synchronised_state.lock();
+    // While locked the wake lock was being ignored, so releasing it should not wake the display
+    if (!state->session_locked)
+    {
+        poke_locked(*state);
+    }
+}
+
+void ms::BasicIdleHub::on_session_lock()
+{
+    auto state = synchronised_state.lock();
+    state->session_locked = true;
+    if (!state->wake_lock.expired())
+    {
+        // Pokes were ignored while the wake lock was in effect, so start the timeouts from the lock
+        poke_locked(*state);
+    }
+}
+
+void ms::BasicIdleHub::on_session_unlock()
+{
+    auto state = synchronised_state.lock();
+    if (!state->wake_lock.expired())
+    {
+        poke_locked(*state);
+        alarm->cancel();
+    }
+    state->session_locked = false;
+}
+
 struct ms::IdleHub::WakeLock
 {
-    WakeLock(std::weak_ptr<IdleHub> idle_hub) : idle_hub{std::move(idle_hub)}
+    WakeLock(std::weak_ptr<BasicIdleHub> idle_hub) : idle_hub{std::move(idle_hub)}
     {
     }
 
@@ -289,12 +353,12 @@ struct ms::IdleHub::WakeLock
     {
         if (auto const shared_hub = idle_hub.lock())
         {
-            shared_hub->poke();
+            shared_hub->wake_lock_released();
         }
     }
 
 private:
-    std::weak_ptr<IdleHub> const idle_hub;
+    std::weak_ptr<BasicIdleHub> const idle_hub;
 };
 
 auto ms::BasicIdleHub::inhibit_idle() -> std::shared_ptr<WakeLock>
@@ -306,9 +370,12 @@ auto ms::BasicIdleHub::inhibit_idle() -> std::shared_ptr<WakeLock>
     }
     else // wake_lock is not being held
     {
-        poke_locked(*state);
         auto result = std::make_shared<WakeLock>(shared_from_this());
-        alarm->cancel();
+        if (!state->session_locked)
+        {
+            poke_locked(*state);
+            alarm->cancel();
+        }
         state->wake_lock = result;
         return result;
     }

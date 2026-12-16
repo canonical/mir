@@ -18,6 +18,7 @@
 #include <mir/test/doubles/advanceable_clock.h>
 #include <mir/test/doubles/fake_alarm_factory.h>
 #include <mir/test/doubles/explicit_executor.h>
+#include <mir/test/doubles/fake_session_lock.h>
 #include <mir/test/fake_shared.h>
 
 #include <gmock/gmock.h>
@@ -41,7 +42,11 @@ struct BasicIdleHub: Test
 {
     mtd::AdvanceableClock clock;
     mtd::FakeAlarmFactory alarm_factory{};
-    std::shared_ptr<ms::BasicIdleHub> hub{std::make_shared<ms::BasicIdleHub>(mt::fake_shared(clock), alarm_factory)};
+    mtd::FakeSessionLock session_lock;
+    std::shared_ptr<ms::BasicIdleHub> hub{std::make_shared<ms::BasicIdleHub>(
+        mt::fake_shared(clock),
+        alarm_factory,
+        mt::fake_shared(session_lock))};
     mtd::ExplicitExecutor executor;
 
     void advance_by(mir::time::Duration step)
@@ -426,5 +431,94 @@ TEST_F(BasicIdleHub, when_wakelock_is_held_new_observer_marked_initially_active)
     EXPECT_CALL(*observer, active()).Times(1);
     EXPECT_CALL(*observer, idle()).Times(0);
     hub->register_interest(observer, executor, 5s);
+    executor.execute();
+}
+
+TEST_F(BasicIdleHub, when_session_is_locked_with_wake_lock_held_idle_timeout_starts_from_lock)
+{
+    auto const observer = std::make_shared<NiceMock<MockObserver>>();
+    hub->register_interest(observer, executor, 5s);
+    auto const wake_lock = hub->inhibit_idle();
+    advance_by(10s);
+    executor.execute();
+
+    session_lock.lock();
+    EXPECT_CALL(*observer, idle()).Times(0);
+    advance_by(4s);
+    executor.execute();
+    Mock::VerifyAndClearExpectations(observer.get());
+
+    EXPECT_CALL(*observer, idle());
+    advance_by(2s);
+    executor.execute();
+}
+
+TEST_F(BasicIdleHub, when_session_is_locked_without_wake_lock_idle_timeout_is_not_restarted)
+{
+    auto const observer = std::make_shared<NiceMock<MockObserver>>();
+    hub->register_interest(observer, executor, 5s);
+    advance_by(3s);
+    session_lock.lock();
+
+    EXPECT_CALL(*observer, idle());
+    advance_by(3s);
+    executor.execute();
+}
+
+TEST_F(BasicIdleHub, when_session_is_locked_with_wake_lock_held_new_observer_becomes_idle)
+{
+    auto const wake_lock = hub->inhibit_idle();
+    session_lock.lock();
+
+    auto const observer = std::make_shared<NiceMock<MockObserver>>();
+    hub->register_interest(observer, executor, 5s);
+    EXPECT_CALL(*observer, idle());
+    advance_by(6s);
+    executor.execute();
+}
+
+TEST_F(BasicIdleHub, when_session_is_unlocked_with_wake_lock_held_observer_becomes_active_and_idle_is_inhibited)
+{
+    auto const observer = std::make_shared<NiceMock<MockObserver>>();
+    hub->register_interest(observer, executor, 5s);
+    auto const wake_lock = hub->inhibit_idle();
+    session_lock.lock();
+    advance_by(6s);
+    executor.execute();
+
+    EXPECT_CALL(*observer, active());
+    session_lock.unlock();
+    executor.execute();
+    Mock::VerifyAndClearExpectations(observer.get());
+
+    EXPECT_CALL(*observer, idle()).Times(0);
+    advance_by(6s);
+    executor.execute();
+}
+
+TEST_F(BasicIdleHub, when_session_is_locked_releasing_wake_lock_does_not_make_idle_observer_active)
+{
+    auto const observer = std::make_shared<NiceMock<MockObserver>>();
+    hub->register_interest(observer, executor, 5s);
+    auto wake_lock = hub->inhibit_idle();
+    session_lock.lock();
+    advance_by(6s);
+    executor.execute();
+
+    EXPECT_CALL(*observer, active()).Times(0);
+    wake_lock.reset();
+    executor.execute();
+}
+
+TEST_F(BasicIdleHub, when_session_is_locked_acquiring_wake_lock_does_not_make_idle_observer_active)
+{
+    auto const observer = std::make_shared<NiceMock<MockObserver>>();
+    hub->register_interest(observer, executor, 5s);
+    session_lock.lock();
+    advance_by(6s);
+    executor.execute();
+
+    EXPECT_CALL(*observer, active()).Times(0);
+    auto const wake_lock = hub->inhibit_idle();
     executor.execute();
 }

@@ -237,7 +237,8 @@ mo::DefaultConfiguration::DefaultConfiguration(
             "when the session is not locked, or 0 to keep display on forever.")
         (idle_timeout_when_locked_opt, po::value<int>()->default_value(0),
             "Number of seconds Mir will remain idle before turning off the display "
-            "when the session is locked, or 0 to keep the display on forever.")
+            "when the session is locked, or 0 to keep the display on forever. "
+            "Idle inhibitors are ignored while the session is locked.")
         (debug_opt, "Enable debugging information. "
             "Useful when developing Mir servers.")
         (console_provider,
