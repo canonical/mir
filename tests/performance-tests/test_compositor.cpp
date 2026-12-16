@@ -30,6 +30,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <initializer_list>
 #include <memory>
 #include <numeric>
@@ -56,13 +57,16 @@ struct Distribution
             throw std::invalid_argument{"Cannot summarise an empty set of performance measurements"};
 
         std::ranges::sort(values);
-        mean = std::accumulate(values.begin(), values.end(), 0.0) / values.size();
+        mean = std::ranges::fold_left(values, 0.0, std::plus{}) / values.size();
         min = values.front();
         max = values.back();
         p99 = values[static_cast<std::size_t>(std::ceil(0.99 * values.size())) - 1];
-        double squared_deviations{0};
-        for (auto const value : values)
-            squared_deviations += (value - mean) * (value - mean);
+        auto const squared_deviations = std::ranges::fold_left(
+            values, 0.0, [this](double sum, double value)
+            {
+                auto const deviation = value - mean;
+                return sum + deviation * deviation;
+            });
         stddev = std::sqrt(squared_deviations / values.size());
     }
 
@@ -84,15 +88,16 @@ struct Measurements
     auto framerates() const -> std::vector<double>
     {
         auto const seconds = std::chrono::duration<double>{elapsed}.count();
-        if (seconds <= 0)
-            throw std::invalid_argument{"Performance measurement duration must be positive"};
-
         // Equal, roughly one-second windows avoid an arbitrarily short final sample.
-        auto const count = std::max(std::size_t{1}, static_cast<std::size_t>(seconds));
-        auto const interval = seconds / count;
-        std::vector<double> rates(count);
+        auto const window_count = std::max(std::size_t{1}, static_cast<std::size_t>(seconds));
+        auto const window_duration = seconds / window_count;
+        std::vector<double> rates(window_count);
         for (auto const completion : completed_at)
-            rates.at(std::min(count - 1, static_cast<std::size_t>(completion / interval))) += 1 / interval;
+        {
+            auto const window = static_cast<std::size_t>(completion / window_duration);
+            auto const index = std::min(window, window_count - 1);
+            rates.at(index) += 1 / window_duration;
+        }
         return rates;
     }
 };
@@ -111,14 +116,14 @@ public:
     void start_collection()
     {
         auto const locked = state.lock();
-        *locked = State{.collecting = true, .start = clock->now()};
+        *locked = State{.collecting = true, .measurement_start = clock->now()};
     }
 
     auto stop_collection() -> Measurements
     {
         auto const locked = state.lock();
         locked->collecting = false;
-        locked->measurements.elapsed = clock->now() - locked->start;
+        locked->measurements.elapsed = clock->now() - locked->measurement_start;
         return std::move(locked->measurements);
     }
 
@@ -173,7 +178,8 @@ public:
                 {
                     auto const now = clock->now();
                     auto& measurements = locked->measurements;
-                    measurements.completed_at.push_back(std::chrono::duration<double>{now - locked->start}.count());
+                    measurements.completed_at.push_back(
+                        std::chrono::duration<double>{now - locked->measurement_start}.count());
                     if (frame.previous_finish)
                         measurements.frame_times.push_back(milliseconds(now - *frame.previous_finish));
                     if (frame.render_time)
@@ -205,7 +211,7 @@ private:
     struct State
     {
         bool collecting{false};
-        mir::time::Timestamp start{};
+        mir::time::Timestamp measurement_start{};
         std::optional<mir::time::Timestamp> scheduled{};
         std::unordered_map<SubCompositorId, Frame> displays{};
         Measurements measurements{};
@@ -268,6 +274,7 @@ TEST_F(CompositorPerformance, regression_test_1563287)
     std::this_thread::sleep_for(10s);
 
     auto const measurements = report->stop_collection();
+    ASSERT_GT(measurements.elapsed, mir::time::Duration::zero()) << "Measurement duration must be positive";
     ASSERT_FALSE(measurements.completed_at.empty()) << "No compositor performance sample received";
     ASSERT_FALSE(measurements.frame_times.empty()) << "Not enough completed frames to measure frame times";
     ASSERT_FALSE(measurements.render_times.empty()) << "No rendered frames measured";

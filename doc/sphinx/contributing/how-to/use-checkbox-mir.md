@@ -187,20 +187,15 @@ client and server shutdown. Its Google Test report contains these properties:
 | `latency`                                                                 | Mean time from the latest compositor scheduling notification to frame start, in milliseconds               |
 | `frames`, `samples`, `measured_duration`                                  | Completed display frame count, FPS window count, and measured duration in seconds                          |
 
-Results combine all displays. Consequently, `framerate` counts display frames
-per second, not refresh cycles shared by multiple displays. Frame-time intervals
-never span different displays. Frames crossing the measurement boundaries are
-excluded, and the first completed frame on each display establishes its
-frame-time baseline. A trailing stall reduces FPS even if no further frame
-finishes; frame-time statistics describe only completed frame intervals.
-Standard deviations describe the measured population; p99 uses the nearest-rank
-percentile.
+Results combine all displays, while frame-time intervals are measured per
+display. Frames crossing the measurement boundaries are excluded. A trailing
+stall reduces FPS but is not included in frame-time statistics until another
+frame completes. Standard deviations describe the measured population; p99 uses
+the nearest-rank percentile.
 
 The existing `framerate` and `render_time` properties now describe the whole
 measurement rather than the last reported interval. Account for this change
-when comparing historical results. The test checks that measurements are
-available and that mean FPS and rendering time are positive; it does not impose
-a hardware-dependent performance threshold.
+when comparing historical results.
 
 ### The snap test plan
 
