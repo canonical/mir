@@ -9,6 +9,8 @@ add_library(
   display_configuration_observer_multiplexer.h
   platform_probe.cpp
   platform_probe.h
+  compositing_gpu.cpp
+  compositing_gpu.h
   multiplexing_display.h
   multiplexing_display.cpp
   multiplexing_hw_cursor.h

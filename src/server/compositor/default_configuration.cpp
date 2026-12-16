@@ -63,7 +63,13 @@ mir::DefaultServerConfiguration::the_display_buffer_compositor_factory()
             {
                 if (auto gl_provider = mg::RenderingPlatform::acquire_provider<mg::GLRenderingProvider>(pinned))
                 {
-                    mir::log_info("Pinning all compositing to provider: %s", std::getenv("MIR_PIN_COMPOSITING_TO"));
+                    auto const name = rendering_platform_names.find(pinned.get());
+                    mir::log_info(
+                        "Compositing all outputs on rendering platform: %s%s",
+                        name != rendering_platform_names.end() ? name->second.c_str() : "(unnamed)",
+                        std::getenv("MIR_PIN_COMPOSITING_TO") ?
+                            " (MIR_PIN_COMPOSITING_TO)" :
+                            " (set MIR_PIN_COMPOSITING_TO to choose another, or to \"per-output\")");
                     providers = {gl_provider};
                 }
                 else

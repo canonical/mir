@@ -80,6 +80,7 @@ public:
     MOCK_METHOD(void, glGetShaderiv, (GLuint, GLenum, GLint*));
     MOCK_METHOD(GLubyte const*, glGetString, (GLenum));
     MOCK_METHOD(GLint, glGetUniformLocation, (GLuint, GLchar const*));
+    MOCK_METHOD(GLboolean, glIsEnabled, (GLenum));
     MOCK_METHOD(void, glLinkProgram, (GLuint));
     MOCK_METHOD(void, glPixelStorei, (GLenum, GLint));
     MOCK_METHOD(void, glReadPixels, (GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, GLvoid*));

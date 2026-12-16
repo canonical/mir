@@ -24,10 +24,12 @@
 #include "null_cursor.h"
 #include "software_cursor.h"
 #include "platform_probe.h"
+#include "compositing_gpu.h"
 #include <mir/shell/accessibility_manager.h>
 
 #include <mir/graphics/gl_config.h>
 #include <mir/graphics/platform.h>
+#include <mir/graphics/rendering_providers.h>
 #include <mir/graphics/cursor.h>
 #include "display_configuration_observer_multiplexer.h"
 #include "default_output_filter.h"
@@ -44,6 +46,8 @@
 #include <boost/throw_exception.hpp>
 
 #include <sstream>
+#include <string_view>
+#include <vector>
 
 namespace mg = mir::graphics;
 
@@ -363,18 +367,100 @@ std::shared_ptr<mg::RenderingPlatform>
 mir::DefaultServerConfiguration::find_pinned_rendering_platform()
 {
     auto const pin_to = std::getenv("MIR_PIN_COMPOSITING_TO");
-    if (!pin_to)
-        return nullptr;
-
-    for (auto const& platform : the_rendering_platforms())
+    if (pin_to)
     {
-        auto const it = rendering_platform_names.find(platform.get());
-        if (it != rendering_platform_names.end() && it->second == pin_to)
-            return platform;
+        if (std::string_view{pin_to} == "per-output")
+        {
+            // Explicitly asked for each output to be composited by whichever platform suits it best
+            return nullptr;
+        }
+
+        for (auto const& platform : the_rendering_platforms())
+        {
+            auto const it = rendering_platform_names.find(platform.get());
+            if (it != rendering_platform_names.end() && it->second == pin_to)
+                return platform;
+        }
+
+        mir::log_warning("MIR_PIN_COMPOSITING_TO is set to '%s', but no such rendering platform was found", pin_to);
+        return nullptr;
     }
 
-    mir::log_warning("MIR_PIN_COMPOSITING_TO is set to '%s', but no such rendering platform was found", pin_to);
-    return nullptr;
+    /* With more than one GPU, composite everything on a single, primary, one.
+     *
+     * Compositing each output on the GPU it happens to be plugged in to means the
+     * weakest GPU in the system sets the pace for its outputs, and every client buffer
+     * has to be made usable on a GPU it was not rendered on. Instead, we composite on
+     * one GPU, and copy finished frames to outputs driven by any other device.
+     */
+    struct Candidate
+    {
+        std::shared_ptr<mg::RenderingPlatform> platform;
+        std::shared_ptr<mg::GLRenderingProvider> provider;
+        bool drives_an_output{false};
+    };
+    std::vector<Candidate> candidates;
+    for (auto const& platform : the_rendering_platforms())
+    {
+        if (auto provider = mg::RenderingPlatform::acquire_provider<mg::GLRenderingProvider>(platform))
+        {
+            candidates.push_back({platform, std::move(provider)});
+        }
+    }
+    if (candidates.size() < 2)
+    {
+        return nullptr;
+    }
+
+    /* Only a GPU that is already driving an output is a candidate: there is nothing to be
+     * gained from waking a discrete GPU with nothing plugged in to it (in a laptop, say)
+     * only to copy every frame back to the integrated one.
+     */
+    the_display()->for_each_display_sync_group(
+        [&candidates](auto& sync_group)
+        {
+            sync_group.for_each_display_sink(
+                [&candidates](auto& sink)
+                {
+                    for (auto& candidate : candidates)
+                    {
+                        if (candidate.provider->suitability_for_display(sink) >= mg::probe::best)
+                        {
+                            candidate.drives_an_output = true;
+                        }
+                    }
+                });
+        });
+
+    std::shared_ptr<mg::RenderingPlatform> primary;
+    mg::CompositingGpuTraits primary_traits;
+    for (auto const& candidate : candidates)
+    {
+        auto const name = rendering_platform_names.find(candidate.platform.get());
+        if (!candidate.drives_an_output || name == rendering_platform_names.end() || !name->second.starts_with('/'))
+        {
+            continue;
+        }
+
+        auto const traits = mg::compositing_gpu_traits(name->second);
+        if (!primary || mg::better_for_compositing(traits, primary_traits))
+        {
+            primary = candidate.platform;
+            primary_traits = traits;
+        }
+    }
+    if (primary)
+    {
+        return primary;
+    }
+
+    // We know nothing that sets the GPUs apart; go with the one client buffers suit best.
+    std::vector<std::shared_ptr<mg::RenderingPlatform>> gl_platforms;
+    for (auto const& candidate : candidates)
+    {
+        gl_platforms.push_back(candidate.platform);
+    }
+    return mg::select_buffer_allocating_renderer(*the_display(), gl_platforms);
 }
 
 std::shared_ptr<mg::GraphicBufferAllocator>
