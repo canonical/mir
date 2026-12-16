@@ -37,6 +37,7 @@
 #include <gtest/gtest.h>
 
 #include <sstream>
+#include <stdexcept>
 
 using namespace testing;
 using namespace std::chrono_literals;
@@ -165,4 +166,28 @@ TEST_F(TestHideCursor, live_config_enables_touch_trigger)
     touch_down(add_device(mi::DeviceCapability::touchscreen));
 
     EXPECT_TRUE(observer->unusable.wait_for(2s));
+}
+
+TEST_F(TestHideCursor, live_config_inactivity_timeout_hides_cursor)
+{
+    miral::live_config::IniFile config;
+    miral::HideCursor hide_cursor{config};
+    std::istringstream in{"cursor_inactivity_timeout_ms=50\n"};
+    config.load_file(in, "test.config");
+
+    start_server_with(hide_cursor);
+    wait_for_visible_cursor();
+
+    EXPECT_TRUE(observer->unusable.wait_for(2s));
+}
+
+TEST(HideCursor, rejects_invalid_values)
+{
+    miral::HideCursor hide_cursor;
+
+    EXPECT_THROW(hide_cursor.inactivity_timeout(0ms), std::invalid_argument);
+    EXPECT_THROW(hide_cursor.inactivity_timeout(-1ms), std::invalid_argument);
+    EXPECT_THROW(hide_cursor.reveal_threshold(-1.0f), std::invalid_argument);
+    EXPECT_NO_THROW(hide_cursor.inactivity_timeout(std::nullopt));
+    EXPECT_NO_THROW(hide_cursor.reveal_threshold(0.0f));
 }
