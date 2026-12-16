@@ -116,7 +116,8 @@ void mi::CursorHidingDispatcher::keyboard_event(std::shared_ptr<MirEvent const> 
         return;
 
     std::lock_guard lock{mutex};
-    if (keyboard_enabled && mir_keyboard_event_action(mir_input_event_get_keyboard_event(input_event)) == mir_keyboard_action_down)
+    if (keyboard_enabled &&
+        mir_keyboard_event_action(mir_input_event_get_keyboard_event(input_event)) == mir_keyboard_action_down)
     {
         hide_locked();
     }
@@ -152,7 +153,9 @@ void mi::CursorHidingDispatcher::handle_pointer(MirPointerEvent const* event)
             distance_moved += std::hypot(delta.dx.as_value(), delta.dy.as_value());
         }
 
-        if (mir_pointer_event_action(event) == mir_pointer_action_button_down || scrolled || distance_moved >= threshold)
+        // A constrained pointer must stay visible, and while it is locked motion can't reach the threshold
+        auto const pressed = mir_pointer_event_action(event) == mir_pointer_action_button_down;
+        if (pressed || scrolled || distance_moved >= threshold || pointer_constrained())
         {
             show_locked();
         }
@@ -245,7 +248,11 @@ void mi::CursorHidingDispatcher::device_changed(std::shared_ptr<Device> const&)
 void mi::CursorHidingDispatcher::device_removed(std::shared_ptr<Device> const& device)
 {
     std::lock_guard lock{mutex};
-    pointing_devices.erase(device->id());
+    if (pointing_devices.erase(device->id()))
+    {
+        // A button held on the removed device must not block hiding; the next pointer event has the real state
+        buttons_held = false;
+    }
     if (pointing_devices.empty())
     {
         alarm->cancel();

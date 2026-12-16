@@ -24,9 +24,11 @@
 #include <mir/geometry/point.h>
 #include <mir/time/types.h>
 
+#include <chrono>
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <set>
 
 namespace mir
