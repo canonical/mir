@@ -100,6 +100,7 @@ HIDDEN_SYMBOLS = {
     "miral::MouseKeysConfig::disabled*;",
     "miral::MouseKeysConfig::enable*;",
     "miral::MouseKeysConfig::enabled*;",
+    "miral::SystemdIntegration::notify_started*;",
     "miral::TouchEmulator::disable*;",
     "miral::TouchEmulator::disabled*;",
     "miral::TouchEmulator::enable*;",
