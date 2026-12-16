@@ -30,6 +30,9 @@
 #include <miral/live_config_ini_file.h>
 #include <miral/test_server.h>
 
+#include <linux/input-event-codes.h>
+#include <xkbcommon/xkbcommon-keysyms.h>
+
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
@@ -103,6 +106,15 @@ struct TestHideCursor : miral::TestServer
             });
     }
 
+    void key_down(std::shared_ptr<mi::VirtualInputDevice> const& keyboard)
+    {
+        keyboard->if_started_then(
+            [](mi::InputSink* sink, mi::EventBuilder* builder)
+            {
+                sink->handle_input(builder->key_event(std::nullopt, mir_keyboard_action_down, XKB_KEY_a, KEY_A));
+            });
+    }
+
     std::weak_ptr<mi::InputDeviceRegistry> input_device_registry;
     std::weak_ptr<mi::InputDeviceHub> input_device_hub;
     std::weak_ptr<mi::CursorObserverMultiplexer> cursor_observers;
@@ -116,6 +128,16 @@ TEST_F(TestHideCursor, touch_hides_cursor_when_enabled)
     wait_for_visible_cursor();
 
     touch_down(add_device(mi::DeviceCapability::touchscreen));
+
+    EXPECT_TRUE(observer->unusable.wait_for(2s));
+}
+
+TEST_F(TestHideCursor, key_press_hides_cursor_when_enabled)
+{
+    start_server_with(miral::HideCursor{}.on_keyboard(true));
+    wait_for_visible_cursor();
+
+    key_down(add_device(mi::DeviceCapability::keyboard));
 
     EXPECT_TRUE(observer->unusable.wait_for(2s));
 }

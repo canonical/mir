@@ -247,3 +247,26 @@ TEST_F(CursorHidingDispatcher, button_press_reveals_cursor)
     EXPECT_CALL(show_cursor, Call());
     dispatch(pointer({0, 0}, mir_pointer_action_button_down, mir_pointer_button_primary));
 }
+
+TEST_F(CursorHidingDispatcher, pointer_motion_reveals_cursor_once_pointer_is_constrained)
+{
+    dispatcher.hide_on_touch(true);
+    dispatch(pointer({0, 0}));
+    dispatch(touch_down());
+    pointer_constrained = true;
+
+    EXPECT_CALL(show_cursor, Call());
+    dispatch(pointer({0, 0}));
+}
+
+TEST_F(CursorHidingDispatcher, removing_a_pointer_with_a_held_button_does_not_block_hiding)
+{
+    MirInputDeviceId const mouse_id{2};
+    dispatcher.hide_on_touch(true);
+    dispatcher.device_added(std::make_shared<StubDevice>(mouse_id, "mouse", mi::DeviceCapability::pointer));
+    dispatch(pointer({0, 0}, mir_pointer_action_button_down, mir_pointer_button_primary));
+    dispatcher.device_removed(std::make_shared<StubDevice>(mouse_id, "mouse", mi::DeviceCapability::pointer));
+
+    EXPECT_CALL(hide_cursor, Call());
+    dispatch(touch_down());
+}
