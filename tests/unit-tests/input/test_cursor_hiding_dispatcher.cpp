@@ -112,13 +112,15 @@ struct CursorHidingDispatcher : Test
     }
 
     NiceMock<mtd::MockInputDispatcher> next_dispatcher;
-    NiceMock<MockFunction<void(bool)>> set_cursor_hidden;
+    NiceMock<MockFunction<void()>> hide_cursor;
+    NiceMock<MockFunction<void()>> show_cursor;
     bool pointer_constrained{false};
     mtd::AdvanceableClock clock;
     mtd::FakeAlarmFactory alarm_factory;
     mi::CursorHidingDispatcher dispatcher{
         mt::fake_shared(next_dispatcher),
-        set_cursor_hidden.AsStdFunction(),
+        hide_cursor.AsStdFunction(),
+        show_cursor.AsStdFunction(),
         [this] { return pointer_constrained; },
         mt::fake_shared(clock),
         alarm_factory};
@@ -127,12 +129,14 @@ struct CursorHidingDispatcher : Test
 
 TEST_F(CursorHidingDispatcher, touch_hides_cursor_only_when_enabled)
 {
-    EXPECT_CALL(set_cursor_hidden, Call(_)).Times(0);
+    EXPECT_CALL(hide_cursor, Call()).Times(0);
+    EXPECT_CALL(show_cursor, Call()).Times(0);
     dispatch(touch_down());
-    Mock::VerifyAndClearExpectations(&set_cursor_hidden);
+    Mock::VerifyAndClearExpectations(&hide_cursor);
+    Mock::VerifyAndClearExpectations(&show_cursor);
 
     dispatcher.hide_on_touch(true);
-    EXPECT_CALL(set_cursor_hidden, Call(true));
+    EXPECT_CALL(hide_cursor, Call());
     dispatch(touch_down());
 }
 
@@ -142,7 +146,7 @@ TEST_F(CursorHidingDispatcher, first_pointing_device_clears_hidden_state)
     dispatch(touch_down());
     dispatcher.device_added(std::make_shared<StubDevice>(2, "mouse", mi::DeviceCapability::pointer));
 
-    EXPECT_CALL(set_cursor_hidden, Call(true));
+    EXPECT_CALL(hide_cursor, Call());
     dispatch(touch_down());
 }
 
@@ -153,7 +157,8 @@ TEST_F(CursorHidingDispatcher, touch_emulated_from_a_held_pointer_button_does_no
     dispatcher.device_added(std::make_shared<StubDevice>(
         emulator_id, "touch-emulator", mi::DeviceCapability::touchscreen));
 
-    EXPECT_CALL(set_cursor_hidden, Call(_)).Times(0);
+    EXPECT_CALL(hide_cursor, Call()).Times(0);
+    EXPECT_CALL(show_cursor, Call()).Times(0);
     dispatch(pointer({0, 0}, mir_pointer_action_button_down, mir_pointer_button_primary));
     dispatch(touch_down(emulator_id));
 }
@@ -162,7 +167,7 @@ TEST_F(CursorHidingDispatcher, key_press_delivered_to_surfaces_hides_cursor_when
 {
     dispatcher.hide_on_keyboard(true);
 
-    EXPECT_CALL(set_cursor_hidden, Call(true));
+    EXPECT_CALL(hide_cursor, Call());
     dispatcher.keyboard_event(key_down());
 }
 
@@ -170,7 +175,8 @@ TEST_F(CursorHidingDispatcher, key_press_not_delivered_to_surfaces_does_not_hide
 {
     dispatcher.hide_on_keyboard(true);
 
-    EXPECT_CALL(set_cursor_hidden, Call(_)).Times(0);
+    EXPECT_CALL(hide_cursor, Call()).Times(0);
+    EXPECT_CALL(show_cursor, Call()).Times(0);
     dispatch(key_down());
 }
 
@@ -178,32 +184,37 @@ TEST_F(CursorHidingDispatcher, inactivity_hides_cursor_after_timeout)
 {
     dispatcher.hide_after_inactivity(5s);
 
-    EXPECT_CALL(set_cursor_hidden, Call(_)).Times(0);
+    EXPECT_CALL(hide_cursor, Call()).Times(0);
+    EXPECT_CALL(show_cursor, Call()).Times(0);
     advance_by(3s);
     dispatch(pointer({0, 0}));
     advance_by(3s);
-    Mock::VerifyAndClearExpectations(&set_cursor_hidden);
+    Mock::VerifyAndClearExpectations(&hide_cursor);
+    Mock::VerifyAndClearExpectations(&show_cursor);
 
-    EXPECT_CALL(set_cursor_hidden, Call(true));
+    EXPECT_CALL(hide_cursor, Call());
     advance_by(2s + 1ms);
 }
 
 TEST_F(CursorHidingDispatcher, inactivity_blocked_by_held_button_waits_for_the_next_pointer_event)
 {
-    EXPECT_CALL(set_cursor_hidden, Call(_)).Times(0);
+    EXPECT_CALL(hide_cursor, Call()).Times(0);
+    EXPECT_CALL(show_cursor, Call()).Times(0);
     dispatch(pointer({0, 0}, mir_pointer_action_button_down, mir_pointer_button_primary));
     dispatcher.hide_after_inactivity(0ms);
     advance_by(1s);
-    Mock::VerifyAndClearExpectations(&set_cursor_hidden);
+    Mock::VerifyAndClearExpectations(&hide_cursor);
+    Mock::VerifyAndClearExpectations(&show_cursor);
 
-    EXPECT_CALL(set_cursor_hidden, Call(true));
+    EXPECT_CALL(hide_cursor, Call());
     dispatch(pointer({0, 0}, mir_pointer_action_button_up, 0));
 }
 
 TEST_F(CursorHidingDispatcher, held_button_or_pointer_constraint_prevents_hiding)
 {
     dispatcher.hide_on_touch(true);
-    EXPECT_CALL(set_cursor_hidden, Call(_)).Times(0);
+    EXPECT_CALL(hide_cursor, Call()).Times(0);
+    EXPECT_CALL(show_cursor, Call()).Times(0);
 
     dispatch(pointer({0, 0}, mir_pointer_action_button_down, mir_pointer_button_primary));
     dispatch(touch_down());
@@ -219,11 +230,12 @@ TEST_F(CursorHidingDispatcher, motion_beyond_threshold_reveals_cursor)
     dispatch(pointer({0, 0}));
     dispatch(touch_down());
 
-    EXPECT_CALL(set_cursor_hidden, Call(false)).Times(0);
+    EXPECT_CALL(show_cursor, Call()).Times(0);
     dispatch(pointer({3, 4}));
-    Mock::VerifyAndClearExpectations(&set_cursor_hidden);
+    Mock::VerifyAndClearExpectations(&hide_cursor);
+    Mock::VerifyAndClearExpectations(&show_cursor);
 
-    EXPECT_CALL(set_cursor_hidden, Call(false));
+    EXPECT_CALL(show_cursor, Call());
     dispatch(pointer({6, 8}));
 }
 
@@ -232,6 +244,6 @@ TEST_F(CursorHidingDispatcher, button_press_reveals_cursor)
     dispatcher.hide_on_touch(true);
     dispatch(touch_down());
 
-    EXPECT_CALL(set_cursor_hidden, Call(false));
+    EXPECT_CALL(show_cursor, Call());
     dispatch(pointer({0, 0}, mir_pointer_action_button_down, mir_pointer_button_primary));
 }
