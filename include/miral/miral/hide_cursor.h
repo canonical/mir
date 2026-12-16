@@ -19,6 +19,7 @@
 
 #include <chrono>
 #include <memory>
+#include <optional>
 
 namespace mir { class Server; }
 
@@ -33,7 +34,7 @@ namespace live_config { class Store; }
 /// motion beyond the reveal threshold. The cursor is not hidden while a pointer
 /// button is held.
 ///
-/// \remark Since MirAL 6.2
+/// \remark Since MirAL 6.3
 class HideCursor
 {
 public:
@@ -45,10 +46,9 @@ public:
     /// Available options:
     ///     - {cursor, hide_on_touch}: Hide the cursor on touch-down. Defaults to false.
     ///     - {cursor, hide_on_keyboard}: Hide the cursor on key press. Defaults to false.
-    ///     - {cursor, hide_on_inactivity}: Hide the cursor after pointer inactivity. Defaults to false.
-    ///     - {cursor, inactivity_timeout_ms}: Pointer inactivity timeout in milliseconds. Defaults to 5000.
+    ///     - {cursor, inactivity_timeout_ms}: When > 0, pointer inactivity timeout in milliseconds. Defaults to 0.
     ///     - {cursor, reveal_threshold}: Pointer motion, in logical pixels, needed to show
-    ///       a hidden cursor. Defaults to 10.
+    ///       a hidden cursor. Must be non-negative. Defaults to 10.
     ///
     /// \param config_store the config store
     explicit HideCursor(live_config::Store& config_store);
@@ -61,14 +61,14 @@ public:
     /// Hide the cursor on key press.
     HideCursor& on_keyboard(bool enable);
 
-    /// Hide the cursor after the inactivity timeout without pointer events.
-    HideCursor& on_inactivity(bool enable);
-
-    /// Set the pointer inactivity timeout. Negative values are treated as zero.
-    HideCursor& inactivity_timeout(std::chrono::milliseconds timeout);
+    /// Optionally hide the cursor after the inactivity timeout without pointer events.
+    /// If set, the timeout must be positive.
+    /// \throws std::invalid_argument if the timeout is not positive
+    HideCursor& inactivity_timeout(std::optional<std::chrono::milliseconds> timeout);
 
     /// Set the pointer motion, in logical pixels, needed to show a hidden cursor.
-    /// Negative values are treated as zero.
+    /// The distance must be non-negative.
+    /// \throws std::invalid_argument if the distance is negative
     HideCursor& reveal_threshold(float logical_pixels);
 
     void operator()(mir::Server& server) const;
