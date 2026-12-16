@@ -53,19 +53,12 @@ struct MyShell : msh::ShellWrapper
 
 struct MyCursorObserverMultiplexer : mi::CursorObserverMultiplexer
 {
-    MyCursorObserverMultiplexer(
-        std::shared_ptr<mi::CursorObserverMultiplexer> const& wrapped, mir::Executor& default_executor) :
-        mi::CursorObserverMultiplexer{default_executor},
-        wrapped{wrapped}
+    MyCursorObserverMultiplexer(mir::Executor& default_executor) :
+        mi::CursorObserverMultiplexer{default_executor}
     {
     }
 
     MOCK_METHOD(void, cursor_moved_to, (float abs_x, float abs_y), (override));
-
-    void pointer_usable() { wrapped->pointer_usable(); }
-    void pointer_unusable() { wrapped->pointer_unusable(); }
-
-    std::shared_ptr<mi::CursorObserverMultiplexer> const wrapped;
 };
 
 struct MySurfaceStack : msh::SurfaceStackWrapper
@@ -83,10 +76,9 @@ struct ServerConfigurationWrapping : mir_test_framework::HeadlessTest
                 return std::make_shared<MyShell>(wrapped);
             });
 
-        server.wrap_cursor_observer_multiplexer([this]
-            (std::shared_ptr<mi::CursorObserverMultiplexer> const& wrapped)
+        server.wrap_cursor_observer_multiplexer([this](auto)
             {
-                return std::make_shared<MyCursorObserverMultiplexer>(wrapped, *server.the_main_loop());
+                return std::make_shared<MyCursorObserverMultiplexer>(*server.the_main_loop());
             });
 
         server.wrap_surface_stack([]

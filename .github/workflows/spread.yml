@@ -10,6 +10,7 @@ on:
     paths-ignore:
     - ".github/**"
     - "!.github/workflows/spread.yml"
+    - "!.github/actions/package-proxy/**"
     - "*.md"
     - "COPYING.*"
     - "doc/**"
@@ -123,42 +124,17 @@ jobs:
         fetch-depth: 0
         persist-credentials: false
 
-    - name: Set up the package proxy
+    - name: Find LXD address
+      id: lxd-address
       run: |
-        sudo apt-get install --yes --no-install-recommends mkcert
-
-        umask 077
-        PROXY_DIR="${RUNNER_TEMP}/sbuild-proxy"
-        mkdir "${PROXY_DIR}"
         LXD_CIDR=$(lxc network get lxdbr0 ipv4.address)
-        LXD_ADDRESS="${LXD_CIDR%/*}"
-        mirrors=(
-          archive.ubuntu.com azure.archive.ubuntu.com security.ubuntu.com ports.ubuntu.com
-          ppa.launchpad.net ppa.launchpadcontent.net
-          deb.debian.org cdn-fastly.deb.debian.org ftp.debian.org security.debian.org
-          mirrors.fedoraproject.org download.fedoraproject.org dl.fedoraproject.org
-          dl-cdn.alpinelinux.org
-        )
-        CAROOT="${PROXY_DIR}" mkcert \
-          -cert-file "${PROXY_DIR}/proxy.crt" -key-file "${PROXY_DIR}/proxy.key" \
-          "${mirrors[@]}"
-        mv "${PROXY_DIR}/rootCA.pem" "${PROXY_DIR}/ca.crt"
-        rm "${PROXY_DIR}/rootCA-key.pem"
+        echo "address=${LXD_CIDR%/*}" >> "$GITHUB_OUTPUT"
 
-        {
-        echo "LXD_ADDRESS=${LXD_ADDRESS}"
-        echo "SBUILD_PROXY_UID=$(id -u)"
-        echo "SBUILD_PROXY_GID=$(id -g)"
-        echo "MIR_SBUILD_PROXY_URL=http://${LXD_ADDRESS}:3128"
-        echo "MIR_SBUILD_PROXY_CA=$(base64 --wrap=0 "${PROXY_DIR}/ca.crt")"
-        } >> "$GITHUB_ENV"
-
-    - name: Start the package proxy
-      uses: hoverkraft-tech/compose-action@b659c744ee9bed25aea2307c017ad849bd104433 # v3.2.0
+    - name: Set up the package proxy
+      id: package-proxy
+      uses: ./.github/actions/package-proxy
       with:
-        compose-file: spread/spread-envoy.compose.yaml
-        up-flags: --detach
-        services-log-level: info
+        bind-address: ${{ steps.lxd-address.outputs.address }}
 
     - name: Set up CCache
       run: |
@@ -196,6 +172,8 @@ jobs:
       run: snap run spread-mir-ci.spread -reuse -v "${MATRIX_SPREAD_TASK}"
       env:
         MATRIX_SPREAD_TASK: ${{ matrix.spread-task }}
+        MIR_SBUILD_PROXY_URL: ${{ steps.package-proxy.outputs.proxy-url }}
+        MIR_SBUILD_PROXY_CA: ${{ steps.package-proxy.outputs.proxy-ca }}
 
     - name: CCache stats
       run: cat "${CCACHE_DIR}/ccache.stats"

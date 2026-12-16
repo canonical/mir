@@ -293,6 +293,9 @@ void miral::BasicWindowManager::remove_window(Application const& application, mi
 
     if (is_active_window)
     {
+        // Until refocus() selects a replacement there is no active window. Without this, active_window() reports
+        // the next MRU entry, which select_active_window() may return as if it had been given focus.
+        allow_active_window = false;
         refocus(application, parent, workspaces_containing_window);
     }
 }

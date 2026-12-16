@@ -472,5 +472,7 @@ void mf::PointerEventDispatcher::start_dispatch_to_data_device(WlDataDevice* wl_
 
 void mf::PointerEventDispatcher::stop_dispatch_to_data_device()
 {
+    if (wl_data_device && wl_pointer)
+        wl_pointer.value().end_drag();
     wl_data_device = wayland::Weak<WlDataDevice>{};
 }
