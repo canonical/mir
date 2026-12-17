@@ -76,6 +76,7 @@ public:
     void event(std::shared_ptr<MirPointerEvent const> const& event, WlSurface& root_surface);
     void leave(std::optional<std::shared_ptr<MirPointerEvent const>> const& event);
     void end_drag();
+    auto implicit_grab_surface_for(uint32_t serial) const -> WlSurface*;
 
     struct Cursor;
 
@@ -96,8 +97,6 @@ private:
     void maybe_frame();
     /// The cursor surface has committed
     void on_commit(WlSurface* surface) override;
-
-    auto implicit_grab_surface_for(uint32_t serial) const -> WlSurface*;
 
     /// Wayland request handlers
     ///@{
