@@ -156,7 +156,8 @@ ms::BasicIdleHub::BasicIdleHub(
       session_lock_listener{std::make_shared<SessionLockListener>(this)}
 {
     poke();
-    session_lock->register_interest(session_lock_listener);
+    // Handle lock changes synchronously so locked idle timeouts start at the lock, not after deferred dispatch
+    session_lock->register_interest(session_lock_listener, immediate_executor);
 }
 
 ms::BasicIdleHub::~BasicIdleHub()
