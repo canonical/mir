@@ -248,13 +248,10 @@ void mi::CursorHidingDispatcher::device_changed(std::shared_ptr<Device> const&)
 void mi::CursorHidingDispatcher::device_removed(std::shared_ptr<Device> const& device)
 {
     std::lock_guard lock{mutex};
-    if (pointing_devices.erase(device->id()))
+    if (pointing_devices.erase(device->id()) && pointing_devices.empty())
     {
-        // A button held on the removed device must not block hiding; the next pointer event has the real state
+        // Button state is seat-wide, so only clear it when no pointing device remains to report it
         buttons_held = false;
-    }
-    if (pointing_devices.empty())
-    {
         alarm->cancel();
     }
 }

@@ -270,3 +270,17 @@ TEST_F(CursorHidingDispatcher, removing_a_pointer_with_a_held_button_does_not_bl
     EXPECT_CALL(hide_cursor, Call());
     dispatch(touch_down());
 }
+
+TEST_F(CursorHidingDispatcher, removing_one_of_several_pointers_keeps_a_held_button_blocking_hiding)
+{
+    MirInputDeviceId const mouse_id{2};
+    MirInputDeviceId const touchpad_id{3};
+    dispatcher.hide_on_touch(true);
+    dispatcher.device_added(std::make_shared<StubDevice>(mouse_id, "mouse", mi::DeviceCapability::pointer));
+    dispatcher.device_added(std::make_shared<StubDevice>(touchpad_id, "touchpad", mi::DeviceCapability::pointer));
+    dispatch(pointer({0, 0}, mir_pointer_action_button_down, mir_pointer_button_primary));
+    dispatcher.device_removed(std::make_shared<StubDevice>(touchpad_id, "touchpad", mi::DeviceCapability::pointer));
+
+    EXPECT_CALL(hide_cursor, Call()).Times(0);
+    dispatch(touch_down());
+}

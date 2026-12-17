@@ -22,9 +22,7 @@
 #include <mir/server.h>
 #include <mir/synchronised.h>
 
-#include <format>
 #include <optional>
-#include <stdexcept>
 
 namespace mi = mir::input;
 
@@ -144,7 +142,12 @@ auto miral::HideCursor::on_keyboard(bool enable) -> HideCursor&
 auto miral::HideCursor::inactivity_timeout(std::optional<std::chrono::milliseconds> timeout) -> HideCursor&
 {
     if (timeout && *timeout <= std::chrono::milliseconds::zero())
-        throw std::invalid_argument{std::format("Inactivity timeout must be positive: {}", *timeout)};
+    {
+        mir::log_warning(
+            "HideCursor inactivity timeout must be positive. Ignoring the supplied value (%lld ms)...",
+            static_cast<long long>(timeout->count()));
+        return *this;
+    }
 
     self->update([&](auto& s) { s.inactivity_timeout = timeout; });
     return *this;
@@ -153,7 +156,12 @@ auto miral::HideCursor::inactivity_timeout(std::optional<std::chrono::millisecon
 auto miral::HideCursor::reveal_threshold(float logical_pixels) -> HideCursor&
 {
     if (logical_pixels < 0)
-        throw std::invalid_argument{std::format("Reveal threshold must be non-negative: {}", logical_pixels)};
+    {
+        mir::log_warning(
+            "HideCursor reveal threshold must be non-negative. Ignoring the supplied value (%f)...",
+            logical_pixels);
+        return *this;
+    }
 
     self->update([&](auto& s) { s.reveal_threshold = logical_pixels; });
     return *this;

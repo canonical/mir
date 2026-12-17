@@ -44,7 +44,7 @@ public:
     /// Construct registering with a configuration store
     ///
     /// Available options:
-    ///     - {cursor, hide_on_touch}: Hide the cursor on touch-down. Defaults to false.
+    ///     - {cursor, hide_on_touch}: Hide the cursor when the screen is touched. Defaults to false.
     ///     - {cursor, hide_on_keyboard}: Hide the cursor on key press. Defaults to false.
     ///     - {cursor, inactivity_timeout_ms}: When > 0, pointer inactivity timeout in milliseconds. Defaults to 0.
     ///     - {cursor, reveal_threshold}: Pointer motion, in logical pixels, needed to show
@@ -55,7 +55,7 @@ public:
 
     ~HideCursor();
 
-    /// Hide the cursor on touch-down.
+    /// Hide the cursor when the screen is touched.
     HideCursor& on_touch(bool enable);
 
     /// Hide the cursor on key press.
@@ -63,12 +63,10 @@ public:
 
     /// Optionally hide the cursor after the inactivity timeout without pointer events.
     /// If set, the timeout must be positive.
-    /// \throws std::invalid_argument if the timeout is not positive
     HideCursor& inactivity_timeout(std::optional<std::chrono::milliseconds> timeout);
 
     /// Set the pointer motion, in logical pixels, needed to show a hidden cursor.
     /// The distance must be non-negative.
-    /// \throws std::invalid_argument if the distance is negative
     HideCursor& reveal_threshold(float logical_pixels);
 
     void operator()(mir::Server& server) const;
