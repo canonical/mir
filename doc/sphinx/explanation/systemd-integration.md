@@ -17,14 +17,14 @@ does not properly integrate with the system.
 ## Session startup process
 
 When a user logs into a graphical session via the display manager, the
-display manager will set up a [PAM][PAM] session, and execute the
+display manager will set up a [PAM] session, and execute the
 command from the compositor's `/usr/share/wayland-sessions` desktop
 file within that session. When that command exits, the PAM session
 will close and the display manager will present its login prompt
 again.
 
 One of the modules in the PAM session is
-[pam_systemd][pam_systemd]. Among other things, this will organise for
+[pam_systemd]. Among other things, this will organise for
 a user instance of systemd to be launched if one is not already
 running. (as might be the case if the user has another login session
 active).
@@ -288,7 +288,6 @@ from a display manager like GDM. The session can be ended by either
 quitting the compositor or manually starting the
 `miral-session-shutdown.target` systemd unit.
 
-
 ## Adding other desktop components
 
 Now that we have a systemd target representing the compositor's
@@ -323,7 +322,6 @@ By running desktop components and services as systemd units, we can
 take advantage of systemd's service supervision. For example, services
 can be configured to restart on failure to improve resilience.
 
-
-[PAM]: https://github.com/linux-pam/linux-pam
+[pam]: https://github.com/linux-pam/linux-pam
 [pam_systemd]: https://www.freedesktop.org/software/systemd/man/latest/pam_systemd.html
 [systemd.special]: https://www.freedesktop.org/software/systemd/man/latest/systemd.special.html
