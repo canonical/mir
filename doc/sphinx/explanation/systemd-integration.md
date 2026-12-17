@@ -1,3 +1,9 @@
+---
+myst:
+  html_meta:
+    description: How to integrate a Mir based compositor with the systemd user session.
+---
+
 (exp-systemd-integration)=
 
 # Integrating with Systemd user sessions
@@ -14,7 +20,7 @@ When a user logs into a graphical session via the display manager, the
 display manager will set up a [PAM][PAM] session, and execute the
 command from the compositor's `/usr/share/wayland-sessions` desktop
 file within that session. When that command exits, the PAM session
-will close and the display manager will present it's login prompt
+will close and the display manager will present its login prompt
 again.
 
 One of the modules in the PAM session is
@@ -53,7 +59,7 @@ For proper integration, we want the following to occur:
 1. The targets and compositor should all stop together.
 1. The PAM session should remain active until the compositor stops.
 1. The configuration should not interfere with any other desktop
-   session that might be instaled on the system.
+   session that might be installed on the system.
 
 To complicate matters, these standard targets can not be started
 directly: they can only be started as a dependency of some other
@@ -74,15 +80,25 @@ The compositor should provide at least the following units:
    the session.
 
 The session target should bind to the generic
-`graphical-session.target`, and start the compositor:
+`graphical-session.target`, start the compositor, and ensure the
+target is torn down on failure:
 
 ```
+# $compositor-session.target
 [Unit]
 ...
 BindsTo=graphical-session.target
 Before=graphical-session.target
 
-Requires=$compositor.service
+# Start the compositor, and ensure the target is stopped if the
+# compositor exits.
+BindsTo=$compositor.service
+After=$compositor.service
+
+# Clean up on failure
+OnFailure=$compositor-session-shutdown.target
+OnFailureMode=replace-irreversibly
+CollectMode=inactive-or-failed
 ```
 
 The compositor unit should ensure that it starts before the session
@@ -90,32 +106,41 @@ target, and is stopped when the session stops, and ensure the generic
 `graphical-session-pre.target` is sequenced before it:
 
 ```
+# $compositor.service
 [Unit]
 ...
-Requisite=$compositor-session.target
-Before=$compositor-session.target
+# Stop the compositor if the session target stops
 PartOf=$compositor-session.target
+Before=$compositor-session.target
 
+# Ensure graphical-session-pre.target has started
 BindsTo=graphical-session-pre.target
 After=graphical-session-pre.target
 ```
 
 It should also update the environment so other services can
-communicate with it:
+communicate with it. This can be done by including the
+{class}`miral::SystemdIntegration` component in the compositor and
+starting it with the `--systemd=1` argument:
 
 ```
+# $compositor.service
 [Service]
-...
-# TODO: the compositor should do this itself so these have the correct values
-ExecStartPost=-systemctl --user set-environment WAYLAND_DISPLAY=wayland-0 DISPLAY=:0
-# Make sure services
+Type=notify
+ExecStart=$compositor --systemd=1
+# Clean up systemd environment on exit
 ExecStopPost=-systemctl --user unset-environment WAYLAND_DISPLAY DISPLAY
 ```
+
+This will make the compositor's display sockets available in the
+Systemd environment, and ensure the service is not ready until
+services can connect.
 
 Finally, it should ensure that the session is stopped if the
 compositor crashes:
 
 ```
+# $compositor.service
 [Unit]
 ...
 OnFailure=$compositor-session-shutdown.target
@@ -127,6 +152,7 @@ The shutdown target's job is to make sure the main session target is
 no longer running. So it will need something like this:
 
 ```
+# $compositor-session-shutdown.target
 [Unit]
 ...
 # Make sure the generic graphical-session targets have stopped
@@ -134,14 +160,14 @@ Conflicts=graphical-session.target graphical-session-pre.target
 After=graphical-session.target graphical-session-pre.target
 
 # Make sure the compositor specific session target has stopped
-Conflicts=$compositor-sesssion.target
-After=$compositor-sesssion.target
+Conflicts=$compositor-session.target
+After=$compositor-session.target
 
 # Don't hang around afterwards
 StopWhenUnneeded=true
 ```
 
-## Compsitor session startup script
+## Compositor session startup script
 
 The compositor will still need to provide a command to execute in its
 `/usr/share/wayland-sessions` desktop file. But this script should be
@@ -161,13 +187,143 @@ export XDG_CURRENT_DESKTOP=compositor_name
 systemctl --user import-environment
 
 # Start the session target and wait for it to stop
-exec systemctl --user start --wait compositor-session.target
+exec systemctl --user start --wait $compositor-session.target
 ```
 
 To quit the desktop session, ask systemd to start the
 `$compositor-session-shutdown.target` target, which will tear
 everything else down and cause the startup script to complete.
 
-PAM: https://github.com/linux-pam/linux-pam
-pam_systemd: https://www.freedesktop.org/software/systemd/man/latest/pam_systemd.html
-systemd.special: https://www.freedesktop.org/software/systemd/man/latest/systemd.special.html
+## Putting it all together
+
+We can put this all together using the demo `miral-shell` compositor.
+
+First we have the main session target
+`/lib/systemd/user/miral-session.target`:
+
+```
+# miral-session.target
+[Unit]
+Description=miral session
+
+BindsTo=graphical-session.target
+Before=graphical-session.target
+
+BindsTo=miral-shell.service
+After=miral-shell.service
+
+OnFailure=miral-session-shutdown.target
+OnFailureMode=replace-irreversibly
+CollectMode=inactive-or-failed
+```
+
+And the `/lib/systemd/user/miral-session-shutdown.target` for session
+cleanup:
+
+```
+# miral-session-shutdown.target
+[Unit]
+Description=shutdown miral-session
+
+Conflicts=graphical-session.target graphical-session-pre.target
+After=graphical-session.target graphical-session-pre.target
+
+Conflicts=miral-session.target
+After=miral-session.target
+
+StopWhenUnneeded=true
+```
+
+And a `/lib/systemd/user/miral-shell.service` unit to run the
+compositor:
+
+```
+# miral-shell.service
+[Unit]
+Description=miral-shell Wayland compositor
+PartOf=miral-session.target
+Before=miral-session.target
+
+BindsTo=graphical-session-pre.target
+After=graphical-session-pre.target
+
+OnFailure=miral-session-shutdown.target
+OnFailureMode=replace-irreversibly
+CollectMode=inactive-or-failed
+
+[Service]
+Slice=session.slice
+Type=notify
+Environment=MIR_SERVER_ENABLE_X11=1
+ExecStart=miral-shell --systemd=1
+ExecStopPost=-systemctl --user unset-environment WAYLAND_DISPLAY DISPLAY
+```
+
+Finally we have our `/usr/share/wayland-sessions/miral-session.desktop`
+file defining the session:
+
+```
+# miral-session.desktop
+[Desktop Entry]
+Name=Miral
+Comment=This session logs you into Miral
+Exec=miral-session
+Type=Application
+DesktopNames=miral;mir
+```
+
+And a launch script `/usr/bin/miral-session` shell script in the path
+to start the session:
+
+```sh
+#!/bin/sh
+
+export XDG_CURRENT_DESKTOP=miral
+systemctl --user import-environment
+exec systemctl --user start --wait miral-session.target
+```
+
+With these files in place, it should be possible to start the session
+from a display manager like GDM. The session can be ended by either
+quitting the compositor or manually starting the
+`miral-session-shutdown.target` systemd unit.
+
+
+## Adding other desktop components
+
+Now that we have a systemd target representing the compositor's
+session, we have a convenient way to start other components of desktop
+session such as docks and session services: simply run then as their
+own systemd units.
+
+The unit for a basic service might look like this:
+
+```
+[Unit]
+Description=...
+# Tie service's lifetime to the generic graphical-session target.
+# This is useful if the service is used by multiple desktop
+# session targets.
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+Slice=session.slice
+ExecStart=...
+
+[Install]
+# When enabled, the service will start with the compositor's
+# session target. The service could be enabled for multiple
+# desktop sessions here, or it could be added via Wants=
+# directives in the session target itself.
+WantedBy=$compositor-session.target
+```
+
+By running desktop components and services as systemd units, we can
+take advantage of systemd's service supervision. For example, services
+can be configured to restart on failure to improve resilience.
+
+
+[PAM]: https://github.com/linux-pam/linux-pam
+[pam_systemd]: https://www.freedesktop.org/software/systemd/man/latest/pam_systemd.html
+[systemd.special]: https://www.freedesktop.org/software/systemd/man/latest/systemd.special.html
