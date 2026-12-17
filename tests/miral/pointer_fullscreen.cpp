@@ -76,9 +76,9 @@ wl_message const virtual_pointer_requests[] = {
 wl_interface const virtual_pointer_interface{
     "zwlr_virtual_pointer_v1", 2, 9, virtual_pointer_requests, 0, nullptr};
 
-wl_interface const* const virtual_pointer_manager_create_types[] = {
+wl_interface const* virtual_pointer_manager_create_types[] = {
     &wl_seat_interface, &virtual_pointer_interface};
-wl_interface const* const virtual_pointer_manager_create_with_output_types[] = {
+wl_interface const* virtual_pointer_manager_create_with_output_types[] = {
     &wl_seat_interface, &wl_output_interface, &virtual_pointer_interface};
 
 wl_message const virtual_pointer_manager_requests[] = {
