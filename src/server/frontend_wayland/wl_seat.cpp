@@ -476,3 +476,8 @@ void mf::PointerEventDispatcher::stop_dispatch_to_data_device()
         wl_pointer.value().end_drag();
     wl_data_device = wayland::Weak<WlDataDevice>{};
 }
+
+auto mf::PointerEventDispatcher::implicit_grab_surface_for(uint32_t serial) const -> WlSurface*
+{
+    return wl_pointer ? wl_pointer.value().implicit_grab_surface_for(serial) : nullptr;
+}

@@ -175,6 +175,13 @@ mf::WlPointer::~WlPointer()
         surface_under_cursor.value().remove_destroy_listener(destroy_listener_id);
 }
 
+auto mf::WlPointer::implicit_grab_surface_for(uint32_t serial) const -> WlSurface*
+{
+    if (implicit_grab_serial == serial)
+        return implicit_grab_surface ? &implicit_grab_surface.value() : nullptr;
+    return nullptr;
+}
+
 void mir::frontend::WlPointer::set_relative_pointer(mir::wayland::RelativePointerV1* relative_ptr)
 {
     relative_pointer = make_weak(relative_ptr);
@@ -245,6 +252,16 @@ void mf::WlPointer::buttons(std::shared_ptr<MirPointerEvent const> const& event)
             auto const state = pressed ? ButtonState::pressed : ButtonState::released;
             auto const serial = client->next_serial(event);;
             send_button_event(serial, timestamp_of(event), mapping.second, state);
+            if (pressed)
+            {
+                implicit_grab_serial = serial;
+                implicit_grab_surface = surface_under_cursor;
+            }
+            else if (event_buttons == 0)
+            {
+                implicit_grab_serial = std::nullopt;
+                implicit_grab_surface = {};
+            }
             needs_frame = true;
         }
     }

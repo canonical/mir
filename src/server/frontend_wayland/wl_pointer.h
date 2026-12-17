@@ -97,6 +97,8 @@ private:
     /// The cursor surface has committed
     void on_commit(WlSurface* surface) override;
 
+    auto implicit_grab_surface_for(uint32_t serial) const -> WlSurface*;
+
     /// Wayland request handlers
     ///@{
     void set_cursor(
@@ -107,6 +109,8 @@ private:
     ///@}
 
     wayland::Weak<WlSurface> surface_under_cursor;
+    wayland::Weak<WlSurface> implicit_grab_surface;
+    std::optional<uint32_t> implicit_grab_serial;
     std::optional<uint32_t> enter_serial;
     wayland::DestroyListenerId destroy_listener_id; ///< ID of this pointer's destroy listener on surface_under_cursor
     bool needs_frame{false};
