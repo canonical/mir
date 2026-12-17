@@ -237,6 +237,8 @@ void mf::WlPointer::end_drag()
 {
     // The drag consumes the final release, or ends because the pointer became unusable.
     current_buttons = 0;
+    implicit_grab_serial = std::nullopt;
+    implicit_grab_surface = {};
 }
 
 void mf::WlPointer::buttons(std::shared_ptr<MirPointerEvent const> const& event)

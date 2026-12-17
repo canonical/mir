@@ -39,6 +39,7 @@
 
 #include <algorithm>
 #include <condition_variable>
+#include <cstdlib>
 #include <string_view>
 #include <mutex>
 #include <thread>
@@ -627,6 +628,33 @@ protected:
     std::weak_ptr<mir::input::InputDeviceHub> input_device_hub;
     std::weak_ptr<mir::input::CursorObserverMultiplexer> cursor_observers;
 };
+
+struct InputDisabledPointerFullscreen : PointerFullscreen
+{
+    InputDisabledPointerFullscreen()
+    {
+        setenv("MIR_SERVER_ENABLE_INPUT", "0", 1);
+    }
+
+    void TearDown() override
+    {
+        PointerFullscreen::TearDown();
+        unsetenv("MIR_SERVER_ENABLE_INPUT");
+    }
+};
+
+TEST_F(InputDisabledPointerFullscreen, virtual_pointer_press_establishes_drag_grab)
+{
+    start_server_and_client();
+    move_pointer_to(pointer_inside_restored);
+    pointer_button(true);
+    ASSERT_TRUE(wait_for_client([this] { return pointer_client.button_presses == 1; }));
+
+    pointer_client.start_drag();
+    move_pointer_to(pointer_inside_restored, mir_pointer_button_primary);
+    ASSERT_TRUE(wait_for_client([this] { return pointer_client.drag_entered.load(); }));
+    EXPECT_EQ(pointer_client.drag_cancelled.load(), false);
+}
 
 TEST_F(PointerFullscreen, cursor_enters_surface_when_fullscreen_grows_under_the_pointer)
 {
