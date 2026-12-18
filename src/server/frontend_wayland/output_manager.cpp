@@ -21,6 +21,7 @@
 #include <mir/log.h>
 
 #include <algorithm>
+#include <unordered_set>
 
 namespace mf = mir::frontend;
 namespace mg = mir::graphics;
@@ -383,21 +384,22 @@ auto mir::frontend::OutputManager::to_output_transform(MirOrientation orientatio
 void mf::OutputManager::handle_configuration_change(std::shared_ptr<mg::DisplayConfiguration const> const& config)
 {
     display_config = config;
-    config->for_each_output([this](mg::DisplayConfigurationOutput const& output_config)
+    std::unordered_set<mg::DisplayConfigurationOutputId> used_outputs;
+    config->for_each_output([this, &used_outputs](mg::DisplayConfigurationOutput const& output_config)
         {
+            if (!output_config.used)
+            {
+                return;
+            }
+
+            used_outputs.insert(output_config.id);
+
             auto output_iter = outputs.find(output_config.id);
             if (output_iter != outputs.end())
             {
-                if (output_config.used)
-                {
-                    output_iter->second->handle_configuration_changed(output_config);
-                }
-                else
-                {
-                    outputs.erase(output_iter);
-                }
+                output_iter->second->handle_configuration_changed(output_config);
             }
-            else if (output_config.used)
+            else
             {
                 auto output_global{std::make_unique<OutputGlobal>(display, output_config)};
                 auto* output_global_pointer{output_global.get()};
@@ -408,4 +410,8 @@ void mf::OutputManager::handle_configuration_change(std::shared_ptr<mg::DisplayC
                 }
             }
         });
+
+    // Drop outputs that are unused or no longer in the configuration at all (e.g. after
+    // a suspend/resume cycle), otherwise they linger as zombie wl_outputs.
+    std::erase_if(outputs, [&used_outputs](auto const& entry) { return !used_outputs.contains(entry.first); });
 }
