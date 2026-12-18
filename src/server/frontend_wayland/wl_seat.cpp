@@ -66,21 +66,28 @@ public:
 
     void unregister_listener(mw::Client* client, T const* listener)
     {
-        std::vector<T*>& client_listeners = listeners[client];
+        auto const entry = listeners.find(client);
+        if (entry == listeners.end())
+            return;
+
+        auto& client_listeners = entry->second;
         client_listeners.erase(
             std::remove(
                 client_listeners.begin(),
                 client_listeners.end(),
                 listener),
             client_listeners.end());
-        if (client_listeners.size() == 0)
-            listeners.erase(client);
+        if (client_listeners.empty())
+            listeners.erase(entry);
     }
 
-    void for_each(mw::Client* client, std::function<void(T*)> func)
+    void for_each(mw::Client* client, std::function<void(T*)> func) const
     {
-        for (auto listener: listeners[client])
-            func(listener);
+        if (auto const entry = listeners.find(client); entry != listeners.end())
+        {
+            for (auto listener : entry->second)
+                func(listener);
+        }
     }
 
 private:
