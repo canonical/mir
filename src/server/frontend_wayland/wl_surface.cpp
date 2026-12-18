@@ -558,6 +558,9 @@ void mf::WlSurface::commit(WlSurfaceState const& state)
             // TODO: unmap surface, and unmap all subsurfaces
             buffer_size_ = std::nullopt;
             stop_tracking_foreign_buffer();
+            // The buffer is detached: a scale, viewport or transform change must not resubmit it.
+            current_buffer.reset();
+            needs_buffer_submission = false;
             send_frame_callbacks(frame_callbacks);
         }
         else
