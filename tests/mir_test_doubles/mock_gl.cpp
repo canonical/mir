@@ -450,6 +450,12 @@ void glFinish()
     global_mock_gl->glFinish();
 }
 
+GLboolean glIsEnabled(GLenum cap)
+{
+    CHECK_GLOBAL_MOCK(GLboolean);
+    return global_mock_gl->glIsEnabled(cap);
+}
+
 void glFlush()
 {
     CHECK_GLOBAL_VOID_MOCK();

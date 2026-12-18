@@ -31,6 +31,16 @@ namespace common
 {
 auto select_format_from(CPUAddressableDisplayAllocator const& provider) -> DRMFormat;
 
+/// A GL render target for a display that the rendering context cannot draw to directly.
+///
+/// Typically this is a display driven by a different device than the one rendering:
+/// a second GPU, or a display-only device such as a USB adaptor. Frames are rendered
+/// offscreen, then copied into a framebuffer from \p allocator.
+///
+/// When the allocator's framebuffers are KMS framebuffers they are held on to, and
+/// recycled once the display has finished with them. If they can additionally be imported
+/// into GL as dma-bufs the copy is done on the GPU. Otherwise - and, despite the name,
+/// only then - each frame is read back and copied by the CPU, which is much slower.
 class CPUCopyOutputSurface : public gl::OutputSurface
 {
 public:

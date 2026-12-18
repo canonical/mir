@@ -8,6 +8,8 @@ list(APPEND UNIT_TEST_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/test_pixel_format_utils.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/test_drm_formats.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/test_framebuffer_ptr.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/test_cpu_copy_output_surface.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/test_compositing_gpu.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/test_overlapping_output_grouping.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/test_software_cursor.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/test_anonymous_shm_file.cpp

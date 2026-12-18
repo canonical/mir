@@ -60,6 +60,11 @@ every later capture fail.
 ## Configuration
 
 `MIR_PIN_COMPOSITING_TO` pins the rendering platform: it restricts GL and blitter providers and
-buffer allocation to that platform. If the platform lacks GL, Mir warns but keeps the original GL
+buffer allocation to that platform. When it is unset and more than one rendering platform offers
+GL, Mir pins to one of them, so every output is composited on one GPU and frames are copied to
+outputs on other devices. Of the GPUs already driving an output it prefers a discrete one, then the
+boot GPU ([`compositing_gpu.h`](../../graphics/compositing_gpu.h)), falling back to
+`select_buffer_allocating_renderer`; `MIR_PIN_COMPOSITING_TO=per-output`
+restores compositing each output on the platform that suits it best. If the platform lacks GL, Mir warns but keeps the original GL
 provider list. The screen-shooter factory falls back to
 [`NullScreenShooterFactory`](../null_screen_shooter_factory.cpp) when no platform offers GL.
