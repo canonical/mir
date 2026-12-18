@@ -38,6 +38,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <cerrno>
 #include <condition_variable>
 #include <string_view>
 #include <mutex>
@@ -288,6 +289,8 @@ private:
             auto const result = poll(&fd, 1, static_cast<int>(remaining.count()));
             if (result < 0)
             {
+                if (errno == EINTR)
+                    continue;
                 ADD_FAILURE() << "Wayland poll failed";
                 return;
             }
