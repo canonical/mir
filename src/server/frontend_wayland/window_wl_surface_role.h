@@ -155,6 +155,9 @@ protected:
 
     void output_global_created(OutputGlobal* global) override;
     auto output_config_changed(graphics::DisplayConfigurationOutput const& config) -> bool override;
+    void output_bound_for_client(
+        wayland::Client* bound_client,
+        graphics::DisplayConfigurationOutput const& config) override;
 
 private:
     wayland::Weak<WlSurface> const surface;
@@ -191,6 +194,7 @@ private:
 
     std::map<graphics::DisplayConfigurationOutputId, int> output_scales;
     auto max_output_scale() const -> int;
+    void flush_pending_output_events(graphics::DisplayConfigurationOutput const& config);
     // Ask the derived class to destroy the wayland role object (as only it can do that)
     virtual void destroy_role() const = 0;
 

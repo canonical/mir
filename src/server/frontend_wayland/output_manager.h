@@ -45,6 +45,12 @@ public:
     // Returns true if the wl_output needs to send a done event
     virtual auto output_config_changed(graphics::DisplayConfigurationOutput const& config) -> bool = 0;
 
+    virtual void output_bound_for_client(
+        wayland::Client* /*client*/,
+        graphics::DisplayConfigurationOutput const& /*config*/)
+    {
+    }
+
     OutputConfigListener() = default;
     virtual ~OutputConfigListener() = default;
     OutputConfigListener(OutputConfigListener const&) = delete;

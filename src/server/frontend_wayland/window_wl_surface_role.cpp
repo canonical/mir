@@ -537,43 +537,59 @@ void mf::WindowWlSurfaceRole::output_global_created(OutputGlobal *global)
 auto mf::WindowWlSurfaceRole::output_config_changed(graphics::DisplayConfigurationOutput const& config) -> bool
 {
     if (surface)
-    {
-        auto const prev_scale = max_output_scale();
-
-        if (auto id_it{std::ranges::find(pending_enter_events, config.id)}; id_it != pending_enter_events.end())
-        {
-            if (auto* global{output_manager->output_for(config.id).value_or(nullptr)})
-            {
-                global->for_each_output_bound_by(
-                    client,
-                    [&](OutputInstance* instance)
-                    {
-                        if (auto const fractional_scale = surface.value().get_fractional_scale())
-                            fractional_scale.value().output_entered(config);
-                        surface.value().send_enter_event(instance->resource);
-                        pending_enter_events.erase(id_it);
-                        output_scales[config.id] = std::ceil(config.scale);
-                    });
-            }
-        }
-
-        if (auto id_it{std::ranges::find(pending_rescale_events, config.id)}; id_it != pending_rescale_events.end())
-        {
-            if (auto const fractional_scale = surface.value().get_fractional_scale())
-                fractional_scale.value().scale_change_on_output(config);
-            pending_rescale_events.erase(id_it);
-            output_scales[config.id] = std::ceil(config.scale);
-        }
-
-        auto const max_scale = max_output_scale();
-
-        if (prev_scale != max_scale)
-        {
-            surface.value().send_preferred_buffer_scale_event_if_supported(max_scale);
-        }
-    }
+        flush_pending_output_events(config);
 
     return true;
+}
+
+void mf::WindowWlSurfaceRole::output_bound_for_client(
+    wayland::Client* bound_client,
+    graphics::DisplayConfigurationOutput const& config)
+{
+    if (bound_client != client || !surface)
+        return;
+
+    flush_pending_output_events(config);
+}
+
+void mf::WindowWlSurfaceRole::flush_pending_output_events(
+    graphics::DisplayConfigurationOutput const& config)
+{
+    auto const prev_scale = max_output_scale();
+    bool sent_enter = false;
+
+    if (auto id_it{std::ranges::find(pending_enter_events, config.id)}; id_it != pending_enter_events.end())
+    {
+        if (auto* global{output_manager->output_for(config.id).value_or(nullptr)})
+        {
+            global->for_each_output_bound_by(
+                client,
+                [&](OutputInstance* instance)
+                {
+                    if (auto const fractional_scale = surface.value().get_fractional_scale())
+                        fractional_scale.value().output_entered(config);
+                    surface.value().send_enter_event(instance->resource);
+                    sent_enter = true;
+                    output_scales[config.id] = std::ceil(config.scale);
+                });
+        }
+        // Only drop the queued enter after walking the client's bound outputs so a
+        // bind that creates the first wl_output still delivers the enter.
+        if (sent_enter)
+            pending_enter_events.erase(id_it);
+    }
+
+    if (auto id_it{std::ranges::find(pending_rescale_events, config.id)}; id_it != pending_rescale_events.end())
+    {
+        if (auto const fractional_scale = surface.value().get_fractional_scale())
+            fractional_scale.value().scale_change_on_output(config);
+        pending_rescale_events.erase(id_it);
+        output_scales[config.id] = std::ceil(config.scale);
+    }
+
+    auto const max_scale = max_output_scale();
+    if (prev_scale != max_scale)
+        surface.value().send_preferred_buffer_scale_event_if_supported(max_scale);
 }
 
 mir::shell::SurfaceSpecification& mf::WindowWlSurfaceRole::spec()

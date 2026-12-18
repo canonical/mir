@@ -206,11 +206,17 @@ void mf::OutputGlobal::bind(wl_resource* resource)
 {
     auto const instance = new OutputInstance(resource, this);
     instances[instance->client].push_back(instance);
-    for (auto const& listener : listeners)
-    {
-        if (listener) listener.value().output_config_changed(output_config);
-    }
+    // Only the newly-bound instance should receive the current properties.
+    // Broadcasting to every listener re-sends geometry/mode/scale to already-
+    // bound clients without a trailing wl_output.done (#5477).
+    instance->output_config_changed(output_config);
     instance->send_done();
+
+    for (auto& listener : listeners)
+    {
+        if (listener)
+            listener.value().output_bound_for_client(instance->client, output_config);
+    }
 }
 
 void mf::OutputGlobal::instance_destroyed(OutputInstance* instance)
