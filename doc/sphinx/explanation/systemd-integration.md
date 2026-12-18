@@ -97,7 +97,7 @@ After=$compositor.service
 
 # Clean up on failure
 OnFailure=$compositor-session-shutdown.target
-OnFailureMode=replace-irreversibly
+OnFailureJobMode=replace-irreversibly
 CollectMode=inactive-or-failed
 ```
 
@@ -213,7 +213,7 @@ BindsTo=miral-shell.service
 After=miral-shell.service
 
 OnFailure=miral-session-shutdown.target
-OnFailureMode=replace-irreversibly
+OnFailureJobMode=replace-irreversibly
 CollectMode=inactive-or-failed
 ```
 
@@ -248,7 +248,7 @@ BindsTo=graphical-session-pre.target
 After=graphical-session-pre.target
 
 OnFailure=miral-session-shutdown.target
-OnFailureMode=replace-irreversibly
+OnFailureJobMode=replace-irreversibly
 CollectMode=inactive-or-failed
 
 [Service]
