@@ -210,7 +210,7 @@ impl WaylandServer {
             .ok_or("WaylandServer::run called without a bound socket; call bind_socket or bind_socket_auto first")?;
         self.set_loop_state(LoopState::Running);
 
-        let display = Display::<ServerState>::new()?;
+        let mut display = Display::<ServerState>::new()?;
         let mut event_loop: EventLoop<'_, ServerState> = EventLoop::try_new()?;
         let loop_handle = event_loop.handle();
         let (disconnect_tx, disconnect_rx) = mpsc::channel::<(ClientId, DisconnectReason)>();
@@ -256,22 +256,16 @@ impl WaylandServer {
             },
         )?;
 
+        // The display's fd only wakes the loop; clients are dispatched after each
+        // dispatch below, so that `display` is still available to clean up the
+        // remaining clients once the loop ends.
         loop_handle.insert_source(
-            Generic::new(display, Interest::READ, Mode::Level),
-            |_, server, state: &mut ServerState| {
-                // This function processes requests from all connected clients
-
-                // SAFETY:
-                // NoIoDrop<Display> exposes `get_mut` as unsafe because we could use a mutable
-                // reference to drop or close the underlying IO object.
-                // We are not doing that; this upholds the required invariant
-                unsafe {
-                    if let Err(e) = server.get_mut().dispatch_clients(state) {
-                        log::error!("Error dispatching wayland clients: {}", e);
-                    }
-                }
-                Ok(PostAction::Continue)
-            },
+            Generic::new(
+                display.backend().poll_fd().try_clone_to_owned()?,
+                Interest::READ,
+                Mode::Level,
+            ),
+            |_, _, _: &mut ServerState| Ok(PostAction::Continue),
         )?;
 
         // Add a wake signal so that `stop` and `pause` can interrupt a dispatch
@@ -366,33 +360,66 @@ impl WaylandServer {
         // here on raise their own signal and are handled by the loop.
         Self::drain_pending_clients(&self.pending_clients, &disconnect_tx, &mut state);
 
-        while self.wait_while_paused() {
-            // 1. Dispatch events
-            // The event loop borrows `server` temporarily to run the callbacks
-            event_loop
-                .dispatch(None, &mut state)
-                .map_err(|_| "Failed to dispatch event loop")?;
-
-            // 2. Register any fd listeners queued since the last dispatch
-            Self::drain_pending_fd_listeners(&loop_handle, &self.pending_fd_listeners);
-
-            // 3. Process any pending disconnects
-            while let Ok((client_id, _reason)) = state.disconnect_rx.try_recv() {
-                state
-                    .notification_handler
-                    .pin_mut()
-                    .client_removed(Box::new(WaylandClientId::new(client_id)));
+        let result = loop {
+            if !self.wait_while_paused() {
+                break Ok(());
             }
 
-            // 4. Flush clients
+            // 1. Dispatch events
+            // The event loop borrows `server` temporarily to run the callbacks
+            if event_loop.dispatch(None, &mut state).is_err() {
+                break Err("Failed to dispatch event loop");
+            }
+
+            // 2. Process requests from all connected clients
+            if let Err(e) = display.dispatch_clients(&mut state) {
+                log::error!("Error dispatching wayland clients: {}", e);
+            }
+
+            // 3. Register any fd listeners queued since the last dispatch
+            Self::drain_pending_fd_listeners(&loop_handle, &self.pending_fd_listeners);
+
+            // 4. Process any pending disconnects
+            Self::notify_disconnects(&mut state);
+
+            // 5. Flush clients
             // Because `event_loop.dispatch` only borrowed `server`, we get it back here.
+            if state.handle.flush_clients().is_err() {
+                break Err("Failed to flush clients");
+            }
+        };
+
+        // Disconnect any remaining clients, so that their objects (and the C++
+        // state those own) are destroyed now rather than leaked: objects may
+        // hold handles to the display, which would otherwise keep it alive.
+        let mut clients = Vec::new();
+        state
+            .handle
+            .backend_handle()
+            .with_all_clients(|id| clients.push(id));
+        for client in clients {
             state
                 .handle
-                .flush_clients()
-                .map_err(|_| "Failed to flush clients")?;
+                .backend_handle()
+                .kill_client(client.clone(), DisconnectReason::ConnectionClosed);
+            // `kill_client` only marks the client as dead; dispatching it removes
+            // the client and destroys its objects (there is nothing to read, so
+            // the result is expected to be `WouldBlock`).
+            let _ = display.backend().dispatch_single_client(&mut state, client);
         }
+        Self::notify_disconnects(&mut state);
 
-        Ok(())
+        Ok(result?)
+    }
+
+    /// Report clients that have disconnected since the last call to C++.
+    fn notify_disconnects(state: &mut ServerState) {
+        while let Ok((client_id, _reason)) = state.disconnect_rx.try_recv() {
+            state
+                .notification_handler
+                .pin_mut()
+                .client_removed(Box::new(WaylandClientId::new(client_id)));
+        }
     }
 
     fn set_loop_state(&self, state: LoopState) {
