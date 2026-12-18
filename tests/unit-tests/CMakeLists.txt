@@ -147,7 +147,8 @@ if (MIR_USE_PRECOMPILED_HEADERS)
   )
 endif()
 
-add_dependencies(mir_unit_tests GMock)
+# The Wayland socket permission tests load both platform modules at runtime.
+add_dependencies(mir_unit_tests GMock mirplatformgraphicsstub mirplatforminputstub)
 
 set_target_properties(
   mir_unit_tests
@@ -222,6 +223,9 @@ target_link_libraries(mir_unit_tests
   mir-test-doubles-static
   mir-test-doubles-platform-static
   )
+
+# Let the Wayland socket tests inject a chmod failure.
+target_link_options(mir_unit_tests PRIVATE "LINKER:--wrap=chmod")
 
 if (MIR_ENABLE_RUST)
   target_link_libraries(mir_unit_tests
