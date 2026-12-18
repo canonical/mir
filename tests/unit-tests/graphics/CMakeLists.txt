@@ -13,6 +13,7 @@ list(APPEND UNIT_TEST_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/test_anonymous_shm_file.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/test_shm_buffer.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/test_multiplexing_display.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/test_display_configuration_observer_multiplexer.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/test_multiplexing_cursor.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/test_transformation.cpp
 )
