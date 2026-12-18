@@ -190,6 +190,13 @@ impl PlatformRs {
         self.known_devnums.clear();
         self.udev_monitor = None;
 
+        // Release the devices so that start() can acquire them afresh. Otherwise, their (stale) observers
+        // would deliver later activations to a queue that is no longer dispatched.
+        self.bridge.release_all_devices();
+        if let Ok(mut store) = self.fd_store.lock() {
+            store.clear();
+        }
+
         // Note: When the main loop exits, we need to remove all devices from the device registry
         // or else Mir will try to free the devices later but we won't have access to the platform
         // code at that point. This results in a segfault.
@@ -458,8 +465,11 @@ impl PlatformRs {
             devnode
         );
 
-        self.bridge.release_device(devnum);
+        // Keep the device acquired: it is re-added when it is activated again (e.g. on returning to the VT).
         self.path_remove_device(devnode);
+        if let Ok(mut store) = self.fd_store.lock() {
+            store.remove(devnode);
+        }
     }
 
     /// Handle device removal (hotplug disconnect via observer).

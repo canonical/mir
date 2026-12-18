@@ -679,6 +679,86 @@ TEST_P(EvdevRecordings, motion_with_flat_acceleration_reports_the_recorded_delta
     }
 }
 
+namespace
+{
+auto is_replaced(std::shared_ptr<mi::InputDevice> const& original)
+{
+    return [original](mtf::InputRecordingTestHarness::Devices const& devices)
+        { return devices.size() == 1 && devices.front() != original; };
+}
+
+auto const typing_hello = ElementsAre(
+    KeyDown(KEY_H), KeyUp(KEY_H),
+    KeyDown(KEY_E), KeyUp(KEY_E),
+    KeyDown(KEY_L), KeyUp(KEY_L),
+    KeyDown(KEY_L), KeyUp(KEY_L),
+    KeyDown(KEY_O), KeyUp(KEY_O));
+}
+
+// A VT switch away (and back) both stops (and restarts) the platform and has logind pause (and resume) its devices.
+// The platform is stopped and started on the input thread, while device notifications arrive from the console
+// services, so these can happen in either order.
+
+// Regression test for https://github.com/canonical/mir/issues/5576
+TEST_P(EvdevRecordings, input_resumes_after_vt_switch_when_the_platform_stops_before_devices_are_suspended)
+{
+    auto const original = start_with(keyboard);
+    ASSERT_THAT(original, NotNull());
+
+    platform->stop();
+    platform->suspend_devices();
+    platform->start();
+    platform->resume_devices();
+
+    ASSERT_THAT(platform->wait_for_devices(is_replaced(original)), ElementsAre(Ne(original)));
+
+    platform->play("thinkpad-keyboard-hello");
+    platform->wait_for_events([](auto const& events) { return key_events(events).size() >= 10; });
+
+    EXPECT_THAT(key_events(platform->settled_events()), typing_hello);
+}
+
+// Regression test for https://github.com/canonical/mir/issues/5576
+TEST_P(EvdevRecordings, input_resumes_after_vt_switch_when_devices_are_suspended_before_the_platform_stops)
+{
+    auto const original = start_with(keyboard);
+    ASSERT_THAT(original, NotNull());
+
+    platform->suspend_devices();
+    // Let the platform handle the suspension before it is stopped
+    platform->run_on_input_thread([] {});
+    platform->run_on_input_thread([] {});
+    platform->stop();
+    platform->start();
+    platform->resume_devices();
+
+    ASSERT_THAT(platform->wait_for_devices(is_replaced(original)), ElementsAre(Ne(original)));
+
+    platform->play("thinkpad-keyboard-hello");
+    platform->wait_for_events([](auto const& events) { return key_events(events).size() >= 10; });
+
+    EXPECT_THAT(key_events(platform->settled_events()), typing_hello);
+}
+
+// If the server fails to pause, devices are resumed without the platform being restarted
+TEST_P(EvdevRecordings, input_resumes_when_devices_are_resumed_without_restarting_the_platform)
+{
+    auto const original = start_with(keyboard);
+    ASSERT_THAT(original, NotNull());
+
+    platform->suspend_devices();
+    platform->run_on_input_thread([] {});
+    platform->run_on_input_thread([] {});
+    platform->resume_devices();
+
+    ASSERT_THAT(platform->wait_for_devices(is_replaced(original)), ElementsAre(Ne(original)));
+
+    platform->play("thinkpad-keyboard-hello");
+    platform->wait_for_events([](auto const& events) { return key_events(events).size() >= 10; });
+
+    EXPECT_THAT(key_events(platform->settled_events()), typing_hello);
+}
+
 INSTANTIATE_TEST_SUITE_P(, EvdevRecordings, Values("input-evdev", "input-evdev-rs"));
 
 TEST(EvdevPlatformParity, platforms_produce_the_same_events_from_the_same_recordings)

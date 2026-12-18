@@ -56,11 +56,26 @@ public:
     /// Adds udev-recordings/<name>.umockdev (and .ioctl, if present). Call before start().
     void add_device(std::string const& name);
 
-    /// Creates and starts the platform on a dedicated input thread
+    /// Creates (if necessary) and starts the platform on a dedicated input thread
     void start();
+
+    /// Stops the platform on the input thread, as the server does when switching away from its VT
+    void stop();
+
+    /// Notifies every device still acquired by the platform that it is suspended, as logind's PauseDevice does
+    void suspend_devices();
+
+    /// Notifies every device still acquired by the platform that it is active, with a new fd, as logind's
+    /// ResumeDevice does
+    void resume_devices();
 
     /// Waits for the platform to register at least count devices; returns those registered.
     auto wait_for_devices(std::size_t count, std::chrono::milliseconds timeout = default_timeout) -> Devices;
+
+    /// Waits until done(devices) is satisfied or timeout expires; returns those registered.
+    auto wait_for_devices(
+        std::function<bool(Devices const&)> const& done,
+        std::chrono::milliseconds timeout = default_timeout) -> Devices;
 
     /// Runs action on the input thread (as the server does for device configuration) and waits for it
     void run_on_input_thread(std::function<void()> const& action);

@@ -118,6 +118,9 @@ public:
     /// Release a pending device (drop the future before activated() fires).
     void release_pending_device(uint64_t devnum) const;
 
+    /// Release all active and pending devices.
+    void release_all_devices() const;
+
     /// Check whether a device is active (not pending).
     bool has_device(uint64_t devnum) const;
 

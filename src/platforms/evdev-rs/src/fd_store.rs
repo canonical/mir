@@ -54,4 +54,9 @@ impl FdStore {
     pub fn remove(&mut self, devnode: &str) {
         self.fds.remove(devnode);
     }
+
+    /// Remove and close all stored fds.
+    pub fn clear(&mut self) {
+        self.fds.clear();
+    }
 }

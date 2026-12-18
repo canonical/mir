@@ -78,6 +78,12 @@ void miers::PlatformBridge::release_pending_device(uint64_t devnum) const
     pending_devices.erase(static_cast<dev_t>(devnum));
 }
 
+void miers::PlatformBridge::release_all_devices() const
+{
+    device_watchers.clear();
+    pending_devices.clear();
+}
+
 bool miers::PlatformBridge::has_device(uint64_t devnum) const
 {
     return device_watchers.count(static_cast<dev_t>(devnum)) > 0;

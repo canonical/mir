@@ -50,6 +50,7 @@
 #include <optional>
 #include <stdexcept>
 #include <system_error>
+#include <unordered_map>
 
 namespace mtf = mir_test_framework;
 namespace mtd = mir::test::doubles;
@@ -63,7 +64,20 @@ namespace
 {
 geom::Rectangle const screen{{0, 0}, {1920, 1080}};
 
+auto open_devnode(std::string const& devnode) -> mir::Fd
+{
+    mir::Fd fd{::open(devnode.c_str(), O_RDWR | O_NONBLOCK | O_CLOEXEC)};
+    if (fd == mir::Fd::invalid)
+    {
+        BOOST_THROW_EXCEPTION((std::system_error{errno, std::system_category(), "open() failed for " + devnode}));
+    }
+    return fd;
+}
+
 // StubConsoleServices opens /dev/null for input devices, which libinput rejects. Open the (umockdev) device node.
+//
+// Like logind, a device stays acquired (and is notified of pause and resume) until its mir::Device is released,
+// and acquiring a device that is already acquired fails.
 class DevnodeConsoleServices : public mtd::StubConsoleServices
 {
 public:
@@ -73,14 +87,20 @@ public:
         std::promise<std::unique_ptr<mir::Device>> promise;
         try
         {
-            auto const device = udev.char_device_from_devnum(makedev(major, minor));
-            mir::Fd fd{::open(device->devnode(), O_RDWR | O_NONBLOCK | O_CLOEXEC)};
-            if (fd == mir::Fd::invalid)
+            auto const devnum = makedev(major, minor);
+            auto device = std::make_unique<Device>(
+                acquired, devnum, udev.char_device_from_devnum(devnum)->devnode(), std::move(observer));
+            auto const locked = acquired->lock();
+            if (!locked->devices.emplace(devnum, device.get()).second)
             {
-                BOOST_THROW_EXCEPTION((std::system_error{errno, std::system_category(), "open() failed"}));
+                BOOST_THROW_EXCEPTION((std::logic_error{"Attempted to acquire a device multiple times"}));
             }
-            observer->activated(std::move(fd));
-            promise.set_value(nullptr);
+            // As logind's TakeDevice, a device acquired while the session is inactive is paused until resumed
+            if (locked->session_active)
+            {
+                device->activate();
+            }
+            promise.set_value(std::move(device));
         }
         catch (...)
         {
@@ -89,8 +109,82 @@ public:
         return promise.get_future();
     }
 
+    /// As logind's PauseDevice on switching away from the session
+    void suspend_all()
+    {
+        auto const locked = acquired->lock();
+        locked->session_active = false;
+        for (auto const& [_, device] : locked->devices)
+        {
+            if (device->active)
+            {
+                device->active = false;
+                device->observer->suspended();
+            }
+        }
+    }
+
+    /// As logind's ResumeDevice on switching back to the session, which provides a new fd
+    void resume_all()
+    {
+        auto const locked = acquired->lock();
+        locked->session_active = true;
+        for (auto const& [_, device] : locked->devices)
+        {
+            if (!device->active)
+            {
+                device->activate();
+            }
+        }
+    }
+
 private:
+    struct Device;
+    struct State
+    {
+        bool session_active{true};
+        std::unordered_map<dev_t, Device*> devices;
+    };
+    using Acquired = mir::Synchronised<State>;
+
+    struct Device : mir::Device
+    {
+        Device(
+            std::shared_ptr<Acquired> acquired,
+            dev_t devnum,
+            std::string devnode,
+            std::unique_ptr<Observer> observer)
+            : acquired{std::move(acquired)},
+              devnum{devnum},
+              devnode{std::move(devnode)},
+              observer{std::move(observer)}
+        {
+        }
+
+        ~Device() override
+        {
+            auto const locked = acquired->lock();
+            if (auto const it = locked->devices.find(devnum); it != locked->devices.end() && it->second == this)
+            {
+                locked->devices.erase(it);
+            }
+        }
+
+        void activate()
+        {
+            observer->activated(open_devnode(devnode));
+            active = true;
+        }
+
+        std::shared_ptr<Acquired> const acquired;
+        dev_t const devnum;
+        std::string const devnode;
+        std::unique_ptr<Observer> const observer;
+        bool active{false}; ///< Guarded by acquired
+    };
+
     mir::udev::Context udev;
+    std::shared_ptr<Acquired> const acquired{std::make_shared<Acquired>()};
 };
 
 class EventBuilder : public mi::EventBuilder
@@ -200,7 +294,9 @@ struct mtf::InputRecordingTestHarness::Self : mi::InputSink, mi::InputDeviceRegi
     }
 
     mir::SharedLibrary const library;
+    std::shared_ptr<DevnodeConsoleServices> const console{std::make_shared<DevnodeConsoleServices>()};
     std::shared_ptr<mi::Platform> platform;
+    bool started{false};
     std::shared_ptr<md::ActionQueue> const actions{std::make_shared<md::ActionQueue>()};
     std::shared_ptr<md::MultiplexingDispatchable> const multiplexer{std::make_shared<md::MultiplexingDispatchable>()};
     std::unique_ptr<md::ThreadedDispatcher> input_thread;
@@ -226,12 +322,10 @@ mtf::InputRecordingTestHarness::~InputRecordingTestHarness()
 {
     if (self->input_thread)
     {
-        run_on_input_thread(
-            [this]
-            {
-                self->multiplexer->remove_watch(self->platform->dispatchable());
-                self->platform->stop();
-            });
+        if (self->started)
+        {
+            stop();
+        }
         self->input_thread.reset();
     }
 }
@@ -243,16 +337,19 @@ void mtf::InputRecordingTestHarness::add_device(std::string const& name)
 
 void mtf::InputRecordingTestHarness::start()
 {
-    auto const create_platform = self->library.load_function<mi::CreatePlatform>("create_input_platform");
-    self->platform = create_platform(
-        mir::options::ProgramOption{},
-        std::make_shared<mtd::NullEmergencyCleanup>(),
-        std::shared_ptr<mi::InputDeviceRegistry>{self.get(), [](auto*) {}},
-        std::make_shared<DevnodeConsoleServices>(),
-        std::make_shared<mtd::NullInputReport>());
+    if (!self->platform)
+    {
+        auto const create_platform = self->library.load_function<mi::CreatePlatform>("create_input_platform");
+        self->platform = create_platform(
+            mir::options::ProgramOption{},
+            std::make_shared<mtd::NullEmergencyCleanup>(),
+            std::shared_ptr<mi::InputDeviceRegistry>{self.get(), [](auto*) {}},
+            self->console,
+            std::make_shared<mtd::NullInputReport>());
 
-    self->multiplexer->add_watch(self->actions);
-    self->input_thread = std::make_unique<md::ThreadedDispatcher>("Recorded input", self->multiplexer);
+        self->multiplexer->add_watch(self->actions);
+        self->input_thread = std::make_unique<md::ThreadedDispatcher>("Recorded input", self->multiplexer);
+    }
 
     // As the server does, start the platform on the input thread
     run_on_input_thread(
@@ -261,12 +358,42 @@ void mtf::InputRecordingTestHarness::start()
             self->platform->start();
             self->multiplexer->add_watch(self->platform->dispatchable());
         });
+    self->started = true;
+}
+
+void mtf::InputRecordingTestHarness::stop()
+{
+    // As the server does, stop the platform on the input thread
+    run_on_input_thread(
+        [this]
+        {
+            self->multiplexer->remove_watch(self->platform->dispatchable());
+            self->platform->stop();
+        });
+    self->started = false;
+}
+
+void mtf::InputRecordingTestHarness::suspend_devices()
+{
+    self->console->suspend_all();
+}
+
+void mtf::InputRecordingTestHarness::resume_devices()
+{
+    self->console->resume_all();
 }
 
 auto mtf::InputRecordingTestHarness::wait_for_devices(std::size_t count, std::chrono::milliseconds timeout) -> Devices
 {
+    return wait_for_devices([count](Devices const& devices) { return devices.size() >= count; }, timeout);
+}
+
+auto mtf::InputRecordingTestHarness::wait_for_devices(
+    std::function<bool(Devices const&)> const& done,
+    std::chrono::milliseconds timeout) -> Devices
+{
     auto locked = self->state.lock();
-    locked.wait_for(self->changed, timeout, [&] { return locked->devices.size() >= count; });
+    locked.wait_for(self->changed, timeout, [&] { return done(locked->devices); });
     return locked->devices;
 }
 
