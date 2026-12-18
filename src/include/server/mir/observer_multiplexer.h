@@ -95,8 +95,18 @@ protected:
      */
     template<typename MemberFn, typename... Args>
     void for_single_observer(Observer const& observer, MemberFn f, Args&&... args);
-private:
-    Executor& default_executor;
+
+    class WeakObserver;
+
+    /// Copy the observer list. Hold any related publish lock across this call
+    /// when registration must not race with taking the snapshot.
+    auto observers_snapshot() -> std::vector<std::shared_ptr<WeakObserver>>;
+
+    template<typename MemberFn, typename... Args>
+    void for_each_in_snapshot(
+        std::vector<std::shared_ptr<WeakObserver>> const& snapshot,
+        MemberFn f,
+        Args&&... args);
 
     class WeakObserver
     {
@@ -247,6 +257,8 @@ private:
         std::condition_variable reset_cv;
     };
 
+private:
+    Executor& default_executor;
     PosixRWMutex observer_mutex;
     /// This is a two-partitioning of early observers and other observers.
     /// Early observers are always partitioned before other observers.
@@ -338,6 +350,33 @@ void ObserverMultiplexer<Observer>::for_single_observer(Observer const& target_o
     {
         weak_observer->spawn_if_eq(target_observer,
             [f, weak_observer = std::move(weak_observer), args...]() mutable
+            {
+                weak_observer->invoke(f, std::forward<Args>(args)...);
+            });
+    }
+}
+
+template<class Observer>
+auto ObserverMultiplexer<Observer>::observers_snapshot() -> std::vector<std::shared_ptr<WeakObserver>>
+{
+    std::lock_guard lock{observer_mutex};
+    return observers;
+}
+
+template<class Observer>
+template<typename MemberFn, typename... Args>
+void ObserverMultiplexer<Observer>::for_each_in_snapshot(
+    std::vector<std::shared_ptr<WeakObserver>> const& snapshot,
+    MemberFn f,
+    Args&&... args)
+{
+    static_assert(
+        std::is_member_function_pointer<MemberFn>::value,
+        "f must be of type (Observer::*)(Args...), a pointer to an Observer member function.");
+    for (auto const& weak_observer : snapshot)
+    {
+        weak_observer->spawn(
+            [f, weak_observer, args...]() mutable
             {
                 weak_observer->invoke(f, std::forward<Args>(args)...);
             });
