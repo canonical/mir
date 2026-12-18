@@ -41,7 +41,7 @@ class SessionLock;
 /// keeps track of all registered observers and organizes them by timeout. It sets an alarm for the next timeout, and
 /// when the alarm fires it notifies the observer it is is now idle. When this class gets poked (generally by an input
 /// event), Mir is no longer considered to be idle and any idle observers get notified. After each poke the alarm gets
-/// rescheduled based on the first timeout. Wake locks (see inhibit_idle()) suspend the timeouts, except while the
+/// rescheduled based on the first timeout. Wake locks (see inhibit_idle()) suspend the timeouts, unless the
 /// session is locked.
 class BasicIdleHub : public IdleHub, public std::enable_shared_from_this<BasicIdleHub>
 {
@@ -69,8 +69,6 @@ public:
     auto inhibit_idle() -> std::shared_ptr<IdleHub::WakeLock> override;
 
 private:
-    friend struct IdleHub::WakeLock;
-
     class AlarmCallback;
     class SessionLockListener;
     struct Multiplexer;
@@ -78,6 +76,9 @@ private:
 
     struct State
     {
+        /// True if a wake lock is suspending the timeouts
+        auto inhibited() const -> bool;
+
         std::weak_ptr<IdleHub::WakeLock> wake_lock;
         /// Wake locks are ignored while the session is locked
         bool session_locked{false};
@@ -93,7 +94,6 @@ private:
         std::optional<time::Duration> alarm_timeout;
     };
 
-    static auto inhibited(State const& state) -> bool;
     void poke_locked(State& state);
     void alarm_fired(State& state);
     void schedule_alarm(State& state, time::Timestamp current_time);
