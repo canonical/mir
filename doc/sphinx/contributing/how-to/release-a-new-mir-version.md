@@ -101,15 +101,17 @@ Don't resolve the conflicts on `release/X.Y` instead, including with GitHub's **
 That merges `main` into `release/X.Y`, which puts the next series' development changes on the branch used for `X.Y.Z` patch releases,
 and every push to `release/X.Y` uploads a new build to `ppa:mir-team/rc`.
 
-After the merge, promote the release packages manually.
-Automatic promotion looks for the release tag on a direct parent of the merge commit on `main`.
-Here the direct parent is the tip of `merge-vX.Y.Z`, not the tagged release commit.
+After the merge, verify that the release packages are published in `ppa:mir-team/release` for each target Ubuntu series
+and that the final release notes appear on Read the Docs.
+Automatic promotion runs when the push to `main` changes `debian/changelog` and brings `vX.Y.Z` into `main` outside its first parent,
+which both a direct merge and a `merge-vX.Y.Z` recovery branch satisfy.
+
+If automatic promotion did not happen, first re-run the failed `PPA Upload merges` job while the tip of `main` is still the release merge.
+If that does not copy the packages, promote them manually:
 
 1. On the [`ppa:mir-team/rc` copy packages page](https://launchpad.net/~mir-team/+archive/ubuntu/rc/+copy-packages),
    select the final `X.Y.Z` packages for each target Ubuntu series.
 1. Choose `ppa:mir-team/release` as the destination, keep the same Ubuntu series, and select **Copy existing binaries**.
-1. Verify that the release packages are published in `ppa:mir-team/release` for each target series
-   and that the final release notes appear on Read the Docs.
 
 ### Back out a release
 

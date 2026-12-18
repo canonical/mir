@@ -69,14 +69,21 @@ if [[ "${GIT_BRANCH}" =~ ${RELEASE_RE} ]]; then
     fi
   fi
 else
-  # look for a release tag within parents 2..n
-  PARENT=2
-  while git rev-parse HEAD^${PARENT} >/dev/null 2>&1; do
-    if [[ "$( git describe --tags --exact-match HEAD^${PARENT} )" =~ ^${VERSION_RE}$ ]]; then
-      # copy packages from ppa:mir-team/rc to ppa:mir-team/release_ppa
-      RELEASE_VERSION=${BASH_REMATCH[1]}-0ubuntu${UBUNTU_VERSION}
-      echo "Copying mir_${RELEASE_VERSION} from ppa:mir-team/rc to ppa:mir-team/release…"
-      python - ${RELEASE_VERSION} <<EOF
+  # The release tag is not necessarily a direct parent: a recovery branch merged
+  # through the merge queue puts it further back in the history.
+  RELEASE_TAG=""
+  while read -r tag; do
+    if [[ "$tag" =~ ^${VERSION_RE}$ ]]; then
+      RELEASE_TAG=$tag
+      break
+    fi
+  done < <(git tag --list 'v*' --merged HEAD --no-merged HEAD^1 --sort=-v:refname)
+
+  if [[ -n "$RELEASE_TAG" ]]; then
+    # copy packages from ppa:mir-team/rc to ppa:mir-team/release_ppa
+    RELEASE_VERSION=${RELEASE_TAG#v}-0ubuntu${UBUNTU_VERSION}
+    echo "Copying mir_${RELEASE_VERSION} from ppa:mir-team/rc to ppa:mir-team/release…"
+    python - ${RELEASE_VERSION} <<EOF
 import os
 import sys
 
@@ -115,10 +122,7 @@ release_ppa.copyPackage(source_name="mir",
                         include_binaries=True)
 
 EOF
-      break
-    fi
-    PARENT=$(( ${PARENT} + 1 ))
-  done
+  fi
 
   # upload to dev PPA
   TARGET_PPA=ppa:mir-team/dev
