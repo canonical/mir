@@ -19,6 +19,7 @@
 
 #include <mir/input/cursor_hiding_policy.h>
 #include <mir/log.h>
+#include <mir/logging/tag.h>
 #include <mir/server.h>
 #include <mir/synchronised.h>
 
@@ -29,6 +30,8 @@ namespace mi = mir::input;
 namespace
 {
 auto const default_reveal_threshold = 10.0f;
+
+mir::logging::Tag const& hide_cursor_tag{mir::logging::create_tag(mir::logging::input(), "hide-cursor")};
 }
 
 struct miral::HideCursor::Self
@@ -96,8 +99,9 @@ miral::HideCursor::HideCursor(live_config::Store& config_store) : HideCursor{}
             if (value && *value < 0)
             {
                 mir::log_warning(
-                    "Config value %s does not support negative values. Ignoring the supplied value (%d)...",
-                    key.to_string().c_str(), *value);
+                    {hide_cursor_tag},
+                    "Config value {} does not support negative values. Ignoring the supplied value ({})...",
+                    key.to_string(), *value);
                 return;
             }
 
@@ -115,8 +119,9 @@ miral::HideCursor::HideCursor(live_config::Store& config_store) : HideCursor{}
             if (value && *value < 0)
             {
                 mir::log_warning(
-                    "Config value %s does not support negative values. Ignoring the supplied value (%f)...",
-                    key.to_string().c_str(), *value);
+                    {hide_cursor_tag},
+                    "Config value {} does not support negative values. Ignoring the supplied value ({})...",
+                    key.to_string(), *value);
                 return;
             }
 
@@ -144,8 +149,9 @@ auto miral::HideCursor::inactivity_timeout(std::optional<std::chrono::millisecon
     if (timeout && *timeout <= std::chrono::milliseconds::zero())
     {
         mir::log_warning(
-            "HideCursor inactivity timeout must be positive. Ignoring the supplied value (%lld ms)...",
-            static_cast<long long>(timeout->count()));
+            {hide_cursor_tag},
+            "HideCursor inactivity timeout must be positive. Ignoring the supplied value ({})...",
+            *timeout);
         return *this;
     }
 
@@ -158,7 +164,8 @@ auto miral::HideCursor::reveal_threshold(float logical_pixels) -> HideCursor&
     if (logical_pixels < 0)
     {
         mir::log_warning(
-            "HideCursor reveal threshold must be non-negative. Ignoring the supplied value (%f)...",
+            {hide_cursor_tag},
+            "HideCursor reveal threshold must be non-negative. Ignoring the supplied value ({})...",
             logical_pixels);
         return *this;
     }
