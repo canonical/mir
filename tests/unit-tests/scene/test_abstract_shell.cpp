@@ -130,6 +130,7 @@ struct MockSurfaceFactory : public ms::SurfaceFactory
 struct MockDecorationManager : public msh::decoration::NullManager
 {
     MOCK_METHOD(void, decorate, (std::shared_ptr<ms::Surface> const&));
+    MOCK_METHOD(bool, is_decorated, (std::shared_ptr<ms::Surface> const&));
     MOCK_METHOD(
         geom::Size, compute_size_with_decorations, (geom::Size content_size, MirWindowType type, MirWindowState state));
 };
@@ -704,6 +705,67 @@ TEST_F(AbstractShell, min_size_gets_adjusted_for_windows_with_margins)
 
     ASSERT_THAT(wm_modifications.min_width, Eq(std::optional<geom::Width>(window_size.width)));
     ASSERT_THAT(wm_modifications.min_height, Eq(std::optional<geom::Height>(window_size.height)));
+}
+
+TEST_F(AbstractShell, size_gets_adjusted_for_decorated_windows_smaller_than_their_margins)
+{
+    geom::DeltaY const top{24};
+    geom::DeltaX const left{4};
+    geom::DeltaY const bottom{4};
+    geom::DeltaX const right{4};
+    geom::Size const content_size{724, 558};
+    geom::Size const window_size{
+        content_size.width + left + right,
+        content_size.height + top + bottom};
+    std::shared_ptr<ms::Session> session =
+        shell.open_session(mf::SessionCredentials{getpid()}, mir::Fd{mir::Fd::invalid}, "XPlane");
+
+    auto creation_params = mt::make_surface_spec(session->create_buffer_stream());
+    auto surface = shell.create_surface(session, creation_params, nullptr, nullptr);
+    surface->resize({1, 1});
+    surface->set_window_margins(top, left, bottom, right);
+
+    ON_CALL(decoration_manager, is_decorated(_)).WillByDefault(Return(true));
+    ON_CALL(decoration_manager, compute_size_with_decorations(_, _, _))
+        .WillByDefault(
+            [&](geom::Size const& content, MirWindowType, MirWindowState)
+            {
+                return geom::Size{content.width + left + right, content.height + top + bottom};
+            });
+
+    msh::SurfaceSpecification modifications;
+    modifications.width = content_size.width;
+    modifications.height = content_size.height;
+    modifications.min_width = content_size.width;
+    modifications.min_height = content_size.height;
+
+    msh::SurfaceSpecification wm_modifications;
+    EXPECT_CALL(*wm, modify_surface(_,_,_)).WillOnce(SaveArg<2>(&wm_modifications));
+
+    shell.modify_surface(session, surface, modifications);
+
+    ASSERT_THAT(wm_modifications.width, Eq(std::optional<geom::Width>(window_size.width)));
+    ASSERT_THAT(wm_modifications.height, Eq(std::optional<geom::Height>(window_size.height)));
+    ASSERT_THAT(wm_modifications.min_width, Eq(std::optional<geom::Width>(window_size.width)));
+    ASSERT_THAT(wm_modifications.min_height, Eq(std::optional<geom::Height>(window_size.height)));
+}
+
+TEST_F(AbstractShell, modify_surface_does_not_query_decoration_manager_for_decoration_surfaces)
+{
+    std::shared_ptr<ms::Session> session =
+        shell.open_session(mf::SessionCredentials{getpid()}, mir::Fd{mir::Fd::invalid}, "XPlane");
+
+    auto creation_params = mt::make_surface_spec(session->create_buffer_stream());
+    auto surface = shell.create_surface(session, creation_params, nullptr, nullptr);
+    ON_CALL(mock_surface, type()).WillByDefault(Return(mir_window_type_decoration));
+
+    msh::SurfaceSpecification modifications;
+    modifications.width = geom::Width{100};
+    modifications.height = geom::Height{100};
+
+    EXPECT_CALL(decoration_manager, is_decorated(_)).Times(0);
+
+    shell.modify_surface(session, surface, modifications);
 }
 
 TEST_F(AbstractShell, aux_rect_gets_adjusted_for_windows_with_margins)

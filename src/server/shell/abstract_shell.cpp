@@ -321,6 +321,16 @@ void msh::AbstractShell::modify_surface(std::shared_ptr<scene::Session> const& s
             window_size = content_size;
         }
     }
+    // Decoration surfaces are never decorated, and their updates are made with the decoration manager locked
+    else if (surface->type() != mir_window_type_decoration && decoration_manager->is_decorated(surface))
+    {
+        // content_size is clamped at zero, so for a window smaller than its decorations (e.g. before
+        // the client has attached a buffer) window_size - content_size under-reports the frame
+        window_size = decoration_manager->compute_size_with_decorations(
+            content_size,
+            modifications.type.value_or(surface->type()),
+            modifications.state.value_or(surface->state()));
+    }
 
     adjust_size_constraints_for_ssd(wm_relevant_mods, window_size, content_size);
 

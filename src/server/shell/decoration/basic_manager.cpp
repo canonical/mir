@@ -216,6 +216,12 @@ void msd::BasicManager::redecorate_all()
     to_destroy.clear();
 }
 
+auto msd::BasicManager::is_decorated(std::shared_ptr<ms::Surface> const& surface) -> bool
+{
+    std::lock_guard lock{mutex};
+    return decorations.find(surface.get()) != decorations.end();
+}
+
 using mir::geometry::Size;
 
 auto msd::BasicManager::compute_size_with_decorations(Size content_size,
