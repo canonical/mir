@@ -175,7 +175,8 @@ TEST_F(TestHideCursor, live_config_inactivity_timeout_hides_cursor)
     config.load_file(in, "test.config");
 
     start_server_with(hide_cursor);
-    // The window manager's pointer shows the cursor at startup, so it may already be hidden by now
+    // Registering reports the current visibility, so this sees the cursor hidden
+    // whether or not the timeout has already expired
     cursor_observers.lock()->register_interest(observer, mir::immediate_executor);
 
     EXPECT_TRUE(observer->unusable.wait_for(2s));
