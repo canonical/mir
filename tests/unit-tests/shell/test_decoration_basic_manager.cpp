@@ -124,6 +124,18 @@ TEST_F(DecorationBasicManager, decorating_a_surface_is_idempotent)
     manager.decorate(surface);
 }
 
+TEST_F(DecorationBasicManager, is_decorated_is_true_only_while_surface_is_decorated)
+{
+    auto const surface_a = std::make_shared<mtd::StubSurface>();
+    auto const surface_b = std::make_shared<mtd::StubSurface>();
+    EXPECT_FALSE(manager.is_decorated(surface_a));
+    manager.decorate(surface_a);
+    EXPECT_TRUE(manager.is_decorated(surface_a));
+    EXPECT_FALSE(manager.is_decorated(surface_b));
+    manager.undecorate(surface_a);
+    EXPECT_FALSE(manager.is_decorated(surface_a));
+}
+
 TEST_F(DecorationBasicManager, undecorate_unknown_surface_is_fine)
 {
     auto const surface_a = std::make_shared<mtd::StubSurface>();
