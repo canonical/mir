@@ -16,6 +16,7 @@
 
 #include "src/server/shell/basic_idle_handler.h"
 #include <mir/executor.h>
+#include <mir/test/doubles/fake_session_lock.h>
 #include <mir/test/doubles/mock_idle_hub.h>
 #include <mir/test/doubles/mock_input_scene.h>
 #include <mir/test/doubles/stub_buffer_allocator.h>
@@ -49,51 +50,13 @@ public:
     MOCK_METHOD(void, set_power_mode, (MirPowerMode), (override));
 };
 
-class FakeSessionLock : public ms::SessionLock
-{
-public:
-    void lock() override
-    {
-        auto config_observer = observer.lock();
-        EXPECT_THAT(config_observer, testing::NotNull());
-        config_observer->on_lock();
-    }
-    void unlock() override
-    {
-        auto config_observer = observer.lock();
-        EXPECT_THAT(config_observer, testing::NotNull());
-        config_observer->on_unlock();
-    }
-    void register_interest(std::weak_ptr<ms::SessionLockObserver> const& o) override
-    {
-        ASSERT_THAT(observer.lock(), testing::IsNull())
-            << "FakeSessionLock does not support multiple observers";
-        observer = o;
-    }
-    void register_interest(std::weak_ptr<ms::SessionLockObserver> const& o, mir::Executor&) override
-    {
-        register_interest(o);
-    }
-    void register_early_observer(std::weak_ptr<ms::SessionLockObserver> const& o, mir::Executor&) override
-    {
-        register_interest(o);
-    }
-    void unregister_interest(ms::SessionLockObserver const& o) override
-    {
-        ASSERT_THAT(observer.lock().get(), testing::Eq(&o));
-        observer = std::weak_ptr<ms::SessionLockObserver>();
-    }
-private:
-    std::weak_ptr<ms::SessionLockObserver> observer;
-};
-
 struct BasicIdleHandler: Test
 {
     NiceMock<mtd::MockIdleHub> idle_hub;
     std::shared_ptr<mtd::MockInputScene> input_scene = std::make_shared<NiceMock<mtd::MockInputScene>>();
     mtd::StubBufferAllocator allocator;
     NiceMock<MockDisplayConfigurationController> display;
-    FakeSessionLock session_lock;
+    mtd::FakeSessionLock session_lock;
     msh::BasicIdleHandler handler{
         mt::fake_shared(idle_hub),
         input_scene,
