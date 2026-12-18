@@ -67,6 +67,7 @@ public:
 
     void start_dispatch_to_data_device(WlDataDevice* wl_data_device);
     void stop_dispatch_to_data_device();
+    auto implicit_grab_surface_for(uint32_t serial) const -> WlSurface*;
 private:
     wayland::Weak<WlPointer> wl_pointer;
     wayland::Weak<WlDataDevice> wl_data_device;

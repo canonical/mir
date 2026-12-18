@@ -76,6 +76,7 @@ public:
     void event(std::shared_ptr<MirPointerEvent const> const& event, WlSurface& root_surface);
     void leave(std::optional<std::shared_ptr<MirPointerEvent const>> const& event);
     void end_drag();
+    auto implicit_grab_surface_for(uint32_t serial) const -> WlSurface*;
 
     struct Cursor;
 
@@ -107,6 +108,8 @@ private:
     ///@}
 
     wayland::Weak<WlSurface> surface_under_cursor;
+    wayland::Weak<WlSurface> implicit_grab_surface;
+    std::optional<uint32_t> implicit_grab_serial;
     std::optional<uint32_t> enter_serial;
     wayland::DestroyListenerId destroy_listener_id; ///< ID of this pointer's destroy listener on surface_under_cursor
     bool needs_frame{false};

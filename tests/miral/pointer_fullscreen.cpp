@@ -19,6 +19,7 @@
 #include <miral/internal_client.h>
 #include <miral/minimal_window_manager.h>
 #include <miral/test_server.h>
+#include <miral/wayland_extensions.h>
 #include <miral/window_info.h>
 #include <miral/window_manager_tools.h>
 #include <miral/window_specification.h>
@@ -33,12 +34,14 @@
 
 #include <wayland-client.h>
 
+#include <linux/input-event-codes.h>
 #include <poll.h>
 #include <sys/mman.h>
 #include <unistd.h>
 
 #include <algorithm>
 #include <condition_variable>
+#include <cstdlib>
 #include <string_view>
 #include <mutex>
 #include <thread>
@@ -59,6 +62,33 @@ extern struct wl_interface const xdg_toplevel_interface_data;
 
 namespace
 {
+wl_message const virtual_pointer_requests[] = {
+    {"motion", "uff", nullptr},
+    {"motion_absolute", "uuuuu", nullptr},
+    {"button", "uuu", nullptr},
+    {"axis", "uuf", nullptr},
+    {"frame", "", nullptr},
+    {"axis_source", "u", nullptr},
+    {"axis_stop", "uu", nullptr},
+    {"axis_discrete", "uufi", nullptr},
+    {"destroy", "", nullptr}};
+
+wl_interface const virtual_pointer_interface{
+    "zwlr_virtual_pointer_v1", 2, 9, virtual_pointer_requests, 0, nullptr};
+
+wl_interface const* virtual_pointer_manager_create_types[] = {
+    &wl_seat_interface, &virtual_pointer_interface};
+wl_interface const* virtual_pointer_manager_create_with_output_types[] = {
+    &wl_seat_interface, &wl_output_interface, &virtual_pointer_interface};
+
+wl_message const virtual_pointer_manager_requests[] = {
+    {"create_virtual_pointer", "?on", virtual_pointer_manager_create_types},
+    {"destroy", "", nullptr},
+    {"create_virtual_pointer_with_output", "2?oon", virtual_pointer_manager_create_with_output_types}};
+
+wl_interface const virtual_pointer_manager_interface{
+    "zwlr_virtual_pointer_manager_v1", 2, 3, virtual_pointer_manager_requests, 0, nullptr};
+
 /// The stub display used by the headless test server.
 Rectangle const output{{0, 0}, {1600, 1600}};
 
@@ -141,6 +171,7 @@ struct PointerClient
     std::atomic<bool> drag_dropped{};
     std::atomic<bool> drag_entered{};
     std::atomic<bool> drag_performed{};
+    std::atomic<bool> virtual_pointer_available{};
 
     operator std::function<void(wl_display*)>()
     {
@@ -160,6 +191,37 @@ struct PointerClient
     void roundtrip()
     {
         run_on_client_thread([] {});
+    }
+
+    void create_virtual_pointer()
+    {
+        run_on_client_thread([this]
+            {
+                virtual_pointer = wl_proxy_marshal_constructor(
+                    reinterpret_cast<wl_proxy*>(virtual_pointer_manager),
+                    0,
+                    &virtual_pointer_interface,
+                    nullptr);
+            });
+    }
+
+    void virtual_pointer_motion_absolute()
+    {
+        run_on_client_thread([this]
+            {
+                wl_proxy_marshal(virtual_pointer, 1, 0u, 150u, 150u, 1600u, 1600u);
+                wl_proxy_marshal(virtual_pointer, 4);
+            });
+    }
+
+    void virtual_pointer_button_press()
+    {
+        run_on_client_thread([this]
+            {
+                wl_proxy_marshal(
+                    virtual_pointer, 2, 0u, static_cast<uint32_t>(BTN_LEFT), WL_POINTER_BUTTON_STATE_PRESSED);
+                wl_proxy_marshal(virtual_pointer, 4);
+            });
     }
 
     void start_drag()
@@ -308,6 +370,12 @@ private:
         else if (std::string_view(interface) == wl_data_device_manager_interface.name)
             self->data_device_manager = static_cast<wl_data_device_manager*>(
                 wl_registry_bind(registry, id, &wl_data_device_manager_interface, std::min(version, 3u)));
+        else if (std::string_view(interface) == virtual_pointer_manager_interface.name)
+        {
+            self->virtual_pointer_manager = static_cast<wl_proxy*>(
+                wl_registry_bind(registry, id, &virtual_pointer_manager_interface, std::min(version, 2u)));
+            self->virtual_pointer_available = true;
+        }
         else if (std::string_view(interface) == mir::wayland::xdg_wm_base_interface_data.name)
             self->wm_base =
                 static_cast<wl_proxy*>(wl_registry_bind(registry, id, &mir::wayland::xdg_wm_base_interface_data, 1));
@@ -454,6 +522,8 @@ private:
     wl_pointer* pointer{nullptr};
     wl_data_device_manager* data_device_manager{nullptr};
     wl_data_device* data_device{nullptr};
+    wl_proxy* virtual_pointer_manager{nullptr};
+    wl_proxy* virtual_pointer{nullptr};
     wl_surface* surface{nullptr};
     wl_proxy* wm_base{nullptr};
     wl_proxy* xdg_surface{nullptr};
@@ -547,7 +617,7 @@ struct PointerFullscreen : miral::TestServer
 
     /// Starts the server, launches the client, waits for its window and places it at
     /// `restored_geometry`.
-    void start_server_and_client()
+    void start_server_and_client(bool add_pointer_device = true)
     {
         start_server();
 
@@ -566,8 +636,11 @@ struct PointerFullscreen : miral::TestServer
                 tools.modify_window(tools.info_for(*window), spec);
             });
 
-        pointer_device = miral::test::add_test_device(
-            input_device_registry.lock(), input_device_hub.lock(), mir::input::DeviceCapability::pointer);
+        if (add_pointer_device)
+        {
+            pointer_device = miral::test::add_test_device(
+                input_device_registry.lock(), input_device_hub.lock(), mir::input::DeviceCapability::pointer);
+        }
     }
 
     void move_pointer_to(PointF position, MirPointerButtons buttons = 0)
@@ -627,6 +700,38 @@ protected:
     std::weak_ptr<mir::input::InputDeviceHub> input_device_hub;
     std::weak_ptr<mir::input::CursorObserverMultiplexer> cursor_observers;
 };
+
+struct InputDisabledPointerFullscreen : PointerFullscreen
+{
+    InputDisabledPointerFullscreen()
+    {
+        setenv("MIR_SERVER_ENABLE_INPUT", "0", 1);
+        wayland_extensions.enable(miral::WaylandExtensions::zwlr_virtual_pointer_manager_v1);
+        add_server_init(wayland_extensions);
+    }
+
+    void TearDown() override
+    {
+        PointerFullscreen::TearDown();
+        unsetenv("MIR_SERVER_ENABLE_INPUT");
+    }
+    miral::WaylandExtensions wayland_extensions;
+};
+
+TEST_F(InputDisabledPointerFullscreen, virtual_pointer_press_establishes_drag_grab)
+{
+    start_server_and_client(false);
+    ASSERT_TRUE(pointer_client.virtual_pointer_available.load());
+    pointer_client.create_virtual_pointer();
+    pointer_client.virtual_pointer_motion_absolute();
+    pointer_client.virtual_pointer_button_press();
+    ASSERT_TRUE(wait_for_client([this] { return pointer_client.button_presses == 1; }));
+
+    pointer_client.start_drag();
+    pointer_client.virtual_pointer_motion_absolute();
+    ASSERT_TRUE(wait_for_client([this] { return pointer_client.drag_entered.load(); }));
+    EXPECT_EQ(pointer_client.drag_cancelled.load(), false);
+}
 
 TEST_F(PointerFullscreen, cursor_enters_surface_when_fullscreen_grows_under_the_pointer)
 {

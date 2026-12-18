@@ -230,7 +230,13 @@ void mf::WlDataDevice::start_drag(
     uint32_t serial)
 {
     // "The client must have an active implicit grab that matches the serial"
-    if (!weak_surface || weak_surface.value().client != client || WlSurface::from(origin)->client != client)
+    bool has_implicit_grab{false};
+    seat.for_each_listener(client, [&, origin](PointerEventDispatcher* pointer)
+        {
+            if (pointer->implicit_grab_surface_for(serial) == WlSurface::from(origin))
+                has_implicit_grab = true;
+        });
+    if (!has_implicit_grab)
     {
         throw mw::ProtocolError{resource, Error::role, "The client must have an active implicit grab"};
     }
