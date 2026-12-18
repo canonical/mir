@@ -15,6 +15,7 @@
  */
 
 #include "multi_monitor_arbiter.h"
+#include "submission_identity.h"
 #include <mir/compositor/buffer_stream.h>
 #include <mir/geometry/forward.h>
 #include <mir/graphics/buffer.h>
@@ -39,7 +40,7 @@ struct mc::MultiMonitorArbiter::Submission
 
 namespace
 {
-class TrackingSubmission : public mc::BufferStream::Submission
+class TrackingSubmission : public mc::BufferStream::Submission, public mc::SubmissionIdentity
 {
 public:
     TrackingSubmission(
@@ -54,6 +55,11 @@ public:
     {
         on_claimed();
         return submission->buffer;
+    }
+
+    auto submission_identity() const -> std::shared_ptr<void const> override
+    {
+        return submission;
     }
 
     auto size() const -> geom::Size override

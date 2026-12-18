@@ -15,6 +15,7 @@
  */
 
 #include <mir/scene/basic_surface.h>
+#include "../compositor/submission_identity.h"
 #include <mir/compositor/buffer_stream.h>
 #include <mir/frontend/event_sink.h>
 #include <mir/graphics/buffer.h>
@@ -775,7 +776,7 @@ auto translate_opaque_region(
         });
 }
 //This class avoids locking for long periods of time by copying (or lazy-copying)
-class SurfaceSnapshot : public mg::Renderable
+class SurfaceSnapshot : public mg::Renderable, public mc::SubmissionIdentity
 {
 public:
     SurfaceSnapshot(
@@ -810,6 +811,12 @@ public:
     std::shared_ptr<mg::Buffer> buffer() const override
     {
         return entry->claim_buffer();
+    }
+
+    auto submission_identity() const -> std::shared_ptr<void const> override
+    {
+        auto const identity = dynamic_cast<mc::SubmissionIdentity const*>(entry.get());
+        return identity ? identity->submission_identity() : nullptr;
     }
 
     geom::Rectangle screen_position() const override
