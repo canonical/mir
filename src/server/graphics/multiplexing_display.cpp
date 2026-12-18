@@ -283,11 +283,11 @@ void mg::MultiplexingDisplay::configure(DisplayConfiguration const& conf)
 
     // Snapshot every component before applying any change so a later
     // configuration() failure cannot leave earlier components updated.
-    std::vector<std::pair<mg::Display*, std::unique_ptr<mg::DisplayConfiguration>>> previous_configs;
+    std::vector<std::unique_ptr<mg::DisplayConfiguration>> previous_configs;
     previous_configs.reserve(displays.size());
-    for (auto i = 0u; i < displays.size(); ++i)
+    for (auto const& display : displays)
     {
-        previous_configs.emplace_back(displays[i].get(), displays[i]->configuration());
+        previous_configs.push_back(display->configuration());
     }
 
     for (auto i = 0u; i < displays.size(); ++i)
@@ -298,16 +298,14 @@ void mg::MultiplexingDisplay::configure(DisplayConfiguration const& conf)
         }
         catch (...)
         {
-            // configure() may have partially applied; roll every component
-            // back, including the one that threw.
+            // configure() may have partially applied; roll back this display
+            // and every earlier one. Later displays were never touched.
             bool restore_failed = false;
-            for (auto saved_config = previous_configs.crbegin();
-                 saved_config != previous_configs.crend();
-                 ++saved_config)
+            for (auto j = static_cast<int>(i); j >= 0; --j)
             {
                 try
                 {
-                    saved_config->first->configure(*saved_config->second);
+                    displays[j]->configure(*previous_configs[j]);
                 }
                 catch (...)
                 {

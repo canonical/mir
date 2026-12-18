@@ -337,6 +337,17 @@ auto record_applied_configuration(
     };
 }
 
+auto scale_of(mg::DisplayConfiguration const& conf) -> float
+{
+    float scale = 0.0f;
+    conf.for_each_output(
+        [&](mg::DisplayConfigurationOutput const& output)
+        {
+            scale = output.scale;
+        });
+    return scale;
+}
+
 void request_scale_on_all_outputs(mg::DisplayConfiguration& conf, float scale)
 {
     conf.for_each_output(
@@ -345,248 +356,144 @@ void request_scale_on_all_outputs(mg::DisplayConfiguration& conf, float scale)
             output.scale = scale;
         });
 }
+
+struct MultiplexingDisplayRollback : Test
+{
+    DisplayConfigurationOutputGenerator gen;
+    std::vector<NiceMock<mtd::MockDisplay>*> mocks;
+    std::vector<std::unique_ptr<mtd::StubDisplayConfig>> confs;
+    mtd::NullDisplayConfigurationPolicy policy;
+    std::unique_ptr<mg::MultiplexingDisplay> display;
+
+    void use_stored_configurations()
+    {
+        for (size_t i = 0; i < mocks.size(); ++i)
+        {
+            ON_CALL(*mocks[i], configuration())
+                .WillByDefault([this, i]() { return confs[i]->clone(); });
+        }
+    }
+
+    void create_displays(int count)
+    {
+        std::vector<std::unique_ptr<mg::Display>> owned;
+        mocks.clear();
+        confs.clear();
+        for (int i = 0; i < count; ++i)
+        {
+            auto mock = std::make_unique<NiceMock<mtd::MockDisplay>>();
+            mocks.push_back(mock.get());
+            confs.push_back(std::make_unique<mtd::StubDisplayConfig>(
+                std::vector<mg::DisplayConfigurationOutput>{
+                    gen.generate_output(mg::DisplayConfigurationCardId{i + 1})}));
+            owned.push_back(std::move(mock));
+        }
+
+        use_stored_configurations();
+        display = std::make_unique<mg::MultiplexingDisplay>(std::move(owned), policy);
+
+        for (auto* mock : mocks)
+            Mock::VerifyAndClearExpectations(mock);
+        use_stored_configurations();
+    }
+
+    auto records(size_t i)
+    {
+        return record_applied_configuration(confs[i]);
+    }
+
+    auto scale(size_t i) const -> float
+    {
+        return confs[i]->outputs.at(0).scale;
+    }
+};
 }
 
-TEST(MultiplexingDisplay, configure_rolls_back_earlier_displays_when_a_later_configure_throws)
+TEST_F(MultiplexingDisplayRollback, configure_rolls_back_earlier_displays_when_a_later_configure_throws)
 {
-    using namespace testing;
-    DisplayConfigurationOutputGenerator gen;
-    mg::DisplayConfigurationCardId const card1{7}, card2{11};
+    create_displays(2);
+    auto const original_scale = scale(0);
+    auto changed_conf = display->configuration();
+    request_scale_on_all_outputs(*changed_conf, 1.0f);
 
-    auto d1 = std::make_unique<NiceMock<mtd::MockDisplay>>();
-    auto d2 = std::make_unique<NiceMock<mtd::MockDisplay>>();
-    auto* const d1_ptr = d1.get();
-    auto* const d2_ptr = d2.get();
-
-    auto d1_conf = std::make_unique<mtd::StubDisplayConfig>(
-        std::vector<mg::DisplayConfigurationOutput>{
-            gen.generate_output(card1)});
-    auto d2_conf = std::make_unique<mtd::StubDisplayConfig>(
-        std::vector<mg::DisplayConfigurationOutput>{
-            gen.generate_output(card2)});
-
-    ON_CALL(*d1, configuration())
-        .WillByDefault([&d1_conf]() { return d1_conf->clone(); });
-    ON_CALL(*d2, configuration())
-        .WillByDefault([&d2_conf]() { return d2_conf->clone(); });
-
-    std::vector<std::unique_ptr<mg::Display>> displays;
-    displays.push_back(std::move(d1));
-    displays.push_back(std::move(d2));
-
-    mtd::NullDisplayConfigurationPolicy policy;
-    mg::MultiplexingDisplay display{std::move(displays), policy};
-
-    auto const original_scale = d1_conf->outputs.at(0).scale;
-    auto changed_conf = display.configuration();
-    changed_conf->for_each_output([](mg::UserDisplayConfigurationOutput& output)
-    {
-        // The composite configuration numbers the first display as card 0.
-        if (output.card_id == mg::DisplayConfigurationCardId{0})
-            output.scale = 1.0f;
-    });
-
-    Mock::VerifyAndClearExpectations(d1_ptr);
-    Mock::VerifyAndClearExpectations(d2_ptr);
-    ON_CALL(*d1_ptr, configuration())
-        .WillByDefault([&d1_conf]() { return d1_conf->clone(); });
-    ON_CALL(*d2_ptr, configuration())
-        .WillByDefault([&d2_conf]() { return d2_conf->clone(); });
-
-    EXPECT_CALL(*d1_ptr, configure(_))
-        .WillRepeatedly(Invoke(record_applied_configuration(d1_conf)));
-    EXPECT_CALL(*d2_ptr, configure(_))
-        .WillOnce([&d1_conf](mg::DisplayConfiguration const&)
+    EXPECT_CALL(*mocks[0], configure(_))
+        .WillRepeatedly(records(0));
+    EXPECT_CALL(*mocks[1], configure(_))
+        .WillOnce([this](mg::DisplayConfiguration const&)
         {
-            EXPECT_FLOAT_EQ(d1_conf->outputs.at(0).scale, 1.0f);
+            EXPECT_FLOAT_EQ(scale(0), 1.0f);
             throw std::runtime_error{"configure failed"};
         })
-        .WillRepeatedly(Invoke(record_applied_configuration(d2_conf)));
+        .WillRepeatedly(records(1));
 
-    EXPECT_THROW(display.configure(*changed_conf), std::runtime_error);
-    EXPECT_FLOAT_EQ(d1_conf->outputs.at(0).scale, original_scale);
+    EXPECT_THROW(display->configure(*changed_conf), std::runtime_error);
+    EXPECT_FLOAT_EQ(scale(0), original_scale);
 }
 
-TEST(MultiplexingDisplay, configure_takes_all_snapshots_before_applying_changes)
+TEST_F(MultiplexingDisplayRollback, configure_takes_all_snapshots_before_applying_changes)
 {
-    using namespace testing;
-    DisplayConfigurationOutputGenerator gen;
-    mg::DisplayConfigurationCardId const card1{7}, card2{11};
-
-    auto d1 = std::make_unique<NiceMock<mtd::MockDisplay>>();
-    auto d2 = std::make_unique<NiceMock<mtd::MockDisplay>>();
-    auto* const d1_ptr = d1.get();
-    auto* const d2_ptr = d2.get();
-
-    auto d1_conf = std::make_unique<mtd::StubDisplayConfig>(
-        std::vector<mg::DisplayConfigurationOutput>{
-            gen.generate_output(card1)});
-    auto d2_conf = std::make_unique<mtd::StubDisplayConfig>(
-        std::vector<mg::DisplayConfigurationOutput>{
-            gen.generate_output(card2)});
-
-    ON_CALL(*d1, configuration())
-        .WillByDefault([&d1_conf]() { return d1_conf->clone(); });
-    ON_CALL(*d2, configuration())
-        .WillByDefault([&d2_conf]() { return d2_conf->clone(); });
-
-    std::vector<std::unique_ptr<mg::Display>> displays;
-    displays.push_back(std::move(d1));
-    displays.push_back(std::move(d2));
-
-    mtd::NullDisplayConfigurationPolicy policy;
-    mg::MultiplexingDisplay display{std::move(displays), policy};
-
-    auto const original_scale = d1_conf->outputs.at(0).scale;
-    auto changed_conf = display.configuration();
+    create_displays(2);
+    auto const original_scale = scale(0);
+    auto changed_conf = display->configuration();
     request_scale_on_all_outputs(*changed_conf, 1.0f);
 
-    Mock::VerifyAndClearExpectations(d1_ptr);
-    Mock::VerifyAndClearExpectations(d2_ptr);
-    ON_CALL(*d1_ptr, configuration())
-        .WillByDefault([&d1_conf]() { return d1_conf->clone(); });
-
-    EXPECT_CALL(*d1_ptr, configure(_))
-        .WillRepeatedly(Invoke(record_applied_configuration(d1_conf)));
-    EXPECT_CALL(*d2_ptr, configuration())
+    EXPECT_CALL(*mocks[0], configure(_))
+        .WillRepeatedly(records(0));
+    EXPECT_CALL(*mocks[1], configuration())
         .WillOnce(Throw(std::logic_error{"snapshot failed"}));
-    EXPECT_CALL(*d2_ptr, configure(_)).Times(0);
+    EXPECT_CALL(*mocks[1], configure(_)).Times(0);
 
-    EXPECT_THROW(display.configure(*changed_conf), std::logic_error);
-    EXPECT_FLOAT_EQ(d1_conf->outputs.at(0).scale, original_scale);
+    EXPECT_THROW(display->configure(*changed_conf), std::logic_error);
+    EXPECT_FLOAT_EQ(scale(0), original_scale);
 }
 
-TEST(MultiplexingDisplay, configure_rolls_back_the_throwing_display)
+TEST_F(MultiplexingDisplayRollback, configure_rolls_back_the_throwing_display)
 {
-    using namespace testing;
-    DisplayConfigurationOutputGenerator gen;
-    mg::DisplayConfigurationCardId const card1{7}, card2{11};
-
-    auto d1 = std::make_unique<NiceMock<mtd::MockDisplay>>();
-    auto d2 = std::make_unique<NiceMock<mtd::MockDisplay>>();
-    auto* const d1_ptr = d1.get();
-    auto* const d2_ptr = d2.get();
-
-    auto d1_conf = std::make_unique<mtd::StubDisplayConfig>(
-        std::vector<mg::DisplayConfigurationOutput>{
-            gen.generate_output(card1)});
-    auto d2_conf = std::make_unique<mtd::StubDisplayConfig>(
-        std::vector<mg::DisplayConfigurationOutput>{
-            gen.generate_output(card2)});
-
-    ON_CALL(*d1, configuration())
-        .WillByDefault([&d1_conf]() { return d1_conf->clone(); });
-    ON_CALL(*d2, configuration())
-        .WillByDefault([&d2_conf]() { return d2_conf->clone(); });
-
-    std::vector<std::unique_ptr<mg::Display>> displays;
-    displays.push_back(std::move(d1));
-    displays.push_back(std::move(d2));
-
-    mtd::NullDisplayConfigurationPolicy policy;
-    mg::MultiplexingDisplay display{std::move(displays), policy};
-
-    auto const d1_original = d1_conf->outputs.at(0).scale;
-    auto const d2_original = d2_conf->outputs.at(0).scale;
-    auto changed_conf = display.configuration();
+    create_displays(2);
+    auto const d1_original = scale(0);
+    auto const d2_original = scale(1);
+    auto changed_conf = display->configuration();
     request_scale_on_all_outputs(*changed_conf, 1.0f);
 
-    Mock::VerifyAndClearExpectations(d1_ptr);
-    Mock::VerifyAndClearExpectations(d2_ptr);
-    ON_CALL(*d1_ptr, configuration())
-        .WillByDefault([&d1_conf]() { return d1_conf->clone(); });
-    ON_CALL(*d2_ptr, configuration())
-        .WillByDefault([&d2_conf]() { return d2_conf->clone(); });
-
-    EXPECT_CALL(*d1_ptr, configure(_))
-        .WillRepeatedly(Invoke(record_applied_configuration(d1_conf)));
-    EXPECT_CALL(*d2_ptr, configure(_))
+    EXPECT_CALL(*mocks[0], configure(_))
+        .WillRepeatedly(records(0));
+    EXPECT_CALL(*mocks[1], configure(_))
         .WillOnce(
-            [&d2_conf](mg::DisplayConfiguration const& applied)
+            [this](mg::DisplayConfiguration const& applied)
             {
-                record_applied_configuration(d2_conf)(applied);
+                records(1)(applied);
                 throw std::logic_error{"configure failed after partial apply"};
             })
-        .WillRepeatedly(Invoke(record_applied_configuration(d2_conf)));
+        .WillRepeatedly(records(1));
 
-    EXPECT_THROW(display.configure(*changed_conf), std::logic_error);
-    EXPECT_FLOAT_EQ(d1_conf->outputs.at(0).scale, d1_original);
-    EXPECT_FLOAT_EQ(d2_conf->outputs.at(0).scale, d2_original);
+    EXPECT_THROW(display->configure(*changed_conf), std::logic_error);
+    EXPECT_FLOAT_EQ(scale(0), d1_original);
+    EXPECT_FLOAT_EQ(scale(1), d2_original);
 }
 
-TEST(MultiplexingDisplay, configure_continues_rollback_after_a_restore_fails)
+TEST_F(MultiplexingDisplayRollback, configure_continues_rollback_after_a_restore_fails)
 {
-    using namespace testing;
-    DisplayConfigurationOutputGenerator gen;
-    mg::DisplayConfigurationCardId const card1{7}, card2{11}, card3{13};
-
-    auto d1 = std::make_unique<NiceMock<mtd::MockDisplay>>();
-    auto d2 = std::make_unique<NiceMock<mtd::MockDisplay>>();
-    auto d3 = std::make_unique<NiceMock<mtd::MockDisplay>>();
-    auto* const d1_ptr = d1.get();
-    auto* const d2_ptr = d2.get();
-    auto* const d3_ptr = d3.get();
-
-    auto d1_conf = std::make_unique<mtd::StubDisplayConfig>(
-        std::vector<mg::DisplayConfigurationOutput>{
-            gen.generate_output(card1)});
-    auto d2_conf = std::make_unique<mtd::StubDisplayConfig>(
-        std::vector<mg::DisplayConfigurationOutput>{
-            gen.generate_output(card2)});
-    auto d3_conf = std::make_unique<mtd::StubDisplayConfig>(
-        std::vector<mg::DisplayConfigurationOutput>{
-            gen.generate_output(card3)});
-
-    ON_CALL(*d1, configuration())
-        .WillByDefault([&d1_conf]() { return d1_conf->clone(); });
-    ON_CALL(*d2, configuration())
-        .WillByDefault([&d2_conf]() { return d2_conf->clone(); });
-    ON_CALL(*d3, configuration())
-        .WillByDefault([&d3_conf]() { return d3_conf->clone(); });
-
-    std::vector<std::unique_ptr<mg::Display>> displays;
-    displays.push_back(std::move(d1));
-    displays.push_back(std::move(d2));
-    displays.push_back(std::move(d3));
-
-    mtd::NullDisplayConfigurationPolicy policy;
-    mg::MultiplexingDisplay display{std::move(displays), policy};
-
-    auto changed_conf = display.configuration();
+    create_displays(3);
+    auto const original_scale = scale(0);
+    auto changed_conf = display->configuration();
     request_scale_on_all_outputs(*changed_conf, 1.5f);
 
-    Mock::VerifyAndClearExpectations(d1_ptr);
-    Mock::VerifyAndClearExpectations(d2_ptr);
-    Mock::VerifyAndClearExpectations(d3_ptr);
-    ON_CALL(*d1_ptr, configuration())
-        .WillByDefault([&d1_conf]() { return d1_conf->clone(); });
-    ON_CALL(*d2_ptr, configuration())
-        .WillByDefault([&d2_conf]() { return d2_conf->clone(); });
-    ON_CALL(*d3_ptr, configuration())
-        .WillByDefault([&d3_conf]() { return d3_conf->clone(); });
-
-    EXPECT_CALL(*d1_ptr, configure(_))
-        .WillRepeatedly(Invoke(record_applied_configuration(d1_conf)));
-    EXPECT_CALL(*d2_ptr, configure(_))
+    EXPECT_CALL(*mocks[0], configure(_))
+        .WillRepeatedly(records(0));
+    EXPECT_CALL(*mocks[1], configure(_))
         .WillRepeatedly(
-            [&d2_conf](mg::DisplayConfiguration const& applied)
+            [this, original_scale](mg::DisplayConfiguration const& applied)
             {
-                float requested = 0.0f;
-                applied.for_each_output(
-                    [&](mg::DisplayConfigurationOutput const& output)
-                    {
-                        requested = output.scale;
-                    });
-                if (requested == 2.0f)
+                if (scale_of(applied) == original_scale)
                     throw std::runtime_error{"restore failed"};
-                record_applied_configuration(d2_conf)(applied);
+                records(1)(applied);
             });
-    EXPECT_CALL(*d3_ptr, configure(_))
+    EXPECT_CALL(*mocks[2], configure(_))
         .WillOnce(Throw(std::runtime_error{"configure failed"}))
-        .WillRepeatedly(Invoke(record_applied_configuration(d3_conf)));
+        .WillRepeatedly(records(2));
 
-    EXPECT_THROW(display.configure(*changed_conf), mg::Display::IncompleteConfigurationApplied);
-    EXPECT_FLOAT_EQ(d1_conf->outputs.at(0).scale, 2.0f);
+    EXPECT_THROW(display->configure(*changed_conf), mg::Display::IncompleteConfigurationApplied);
+    EXPECT_FLOAT_EQ(scale(0), original_scale);
 }
 
 MATCHER_P(IsConfigurationOfCard, cardid, "")
