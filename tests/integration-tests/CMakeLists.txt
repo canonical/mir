@@ -7,6 +7,7 @@ set(
   test_surface_stack_with_compositor.cpp
   test_display_server_main_loop_events.cpp
   test_server_client_types.cpp
+  test_wayland_client_sockets.cpp
 )
 
 add_subdirectory(compositor/)
@@ -38,7 +39,7 @@ if (MIR_USE_PRECOMPILED_HEADERS)
   )
 endif()
 
-add_dependencies(mir_integration_tests GMock)
+add_dependencies(mir_integration_tests GMock mirplatformgraphicsstub mirplatforminputstub)
 
 target_link_libraries(
   mir_integration_tests
