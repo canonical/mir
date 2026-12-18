@@ -55,6 +55,28 @@ jobs:
           fi
           echo "previous_tag=$PREVIOUS_TAG" >> "$GITHUB_OUTPUT"
 
+          if [[ "${VERSION##*.}" == 0 ]]; then
+            if [[ ! "$PREVIOUS_TAG" =~ ^v([0-9]+\.[0-9]+)\.[0-9]+$ ]]; then
+              echo "Failed to parse the previous release tag: $PREVIOUS_TAG" >&2
+              exit 1
+            fi
+            if [[ "${BASH_REMATCH[1]}" == "${VERSION%.*}" ]]; then
+              echo "Previous release tag ${PREVIOUS_TAG} is in the same minor series" >&2
+              exit 1
+            fi
+            echo "previous_minor=${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Check Read the Docs credentials
+        if: steps.version.outputs.previous_minor != ''
+        env:
+          READTHEDOCS_TOKEN: ${{ secrets.READTHEDOCS_TOKEN }}
+        run: |
+          if [[ -z "$READTHEDOCS_TOKEN" ]]; then
+            echo "READTHEDOCS_TOKEN secret is required" >&2
+            exit 1
+          fi
+
       - name: Update Debian changelog
         env:
           DEBFULLNAME: ${{ steps.gpg.outputs.name }}
@@ -216,3 +238,61 @@ jobs:
             await core.summary
               .addRaw(`- Release: [Mir v${process.env.VERSION}](${release.data.html_url})`, true)
               .write();
+
+      - name: Publish Read the Docs version
+        if: steps.version.outputs.previous_minor != ''
+        env:
+          READTHEDOCS_TOKEN: ${{ secrets.READTHEDOCS_TOKEN }}
+          VERSION: ${{ steps.version.outputs.version }}
+          PREVIOUS_MINOR: ${{ steps.version.outputs.previous_minor }}
+        run: |
+          api="https://app.readthedocs.com/api/v3/projects/canonical-mir-documentation"
+          series="${VERSION%.*}"
+          if [[ "$series" == "$PREVIOUS_MINOR" ]]; then
+            echo "Previous minor version must differ from ${series}" >&2
+            exit 1
+          fi
+
+          for slug in "$series" "$PREVIOUS_MINOR"; do
+            version=$(curl --fail-with-body --silent --show-error --max-time 30 \
+              --header "Authorization: Token ${READTHEDOCS_TOKEN}" "${api}/versions/${slug}/")
+            if ! jq -e --arg branch "release/${slug}" \
+              '.type == "branch" and .verbose_name == $branch' <<< "$version" > /dev/null; then
+              echo "Read the Docs version ${slug} does not match release/${slug}" >&2
+              exit 1
+            fi
+          done
+
+          curl --fail-with-body --silent --show-error --max-time 30 --request PATCH \
+            --header "Authorization: Token ${READTHEDOCS_TOKEN}" \
+            --header "Content-Type: application/json" \
+            --data '{"active":true,"privacy_level":"public","hidden":false}' "${api}/versions/${series}/"
+          version=$(curl --fail-with-body --silent --show-error --max-time 30 \
+            --header "Authorization: Token ${READTHEDOCS_TOKEN}" "${api}/versions/${series}/")
+          if ! jq -e '.active == true and .privacy_level == "public" and .hidden == false' \
+            <<< "$version" > /dev/null; then
+            echo "Read the Docs version ${series} is not active and public" >&2
+            exit 1
+          fi
+
+          curl --fail-with-body --silent --show-error --max-time 30 --request PATCH \
+            --header "Authorization: Token ${READTHEDOCS_TOKEN}" \
+            --header "Content-Type: application/json" \
+            --data "$(jq -nc --arg version "$series" '{default_version: $version}')" "${api}/"
+          project=$(curl --fail-with-body --silent --show-error --max-time 30 \
+            --header "Authorization: Token ${READTHEDOCS_TOKEN}" "${api}/")
+          if ! jq -e --arg version "$series" '.default_version == $version' <<< "$project" > /dev/null; then
+            echo "Read the Docs default version was not set to ${series}" >&2
+            exit 1
+          fi
+
+          curl --fail-with-body --silent --show-error --max-time 30 --request PATCH \
+            --header "Authorization: Token ${READTHEDOCS_TOKEN}" \
+            --header "Content-Type: application/json" \
+            --data '{"hidden":true}' "${api}/versions/${PREVIOUS_MINOR}/"
+          version=$(curl --fail-with-body --silent --show-error --max-time 30 \
+            --header "Authorization: Token ${READTHEDOCS_TOKEN}" "${api}/versions/${PREVIOUS_MINOR}/")
+          if ! jq -e '.hidden == true' <<< "$version" > /dev/null; then
+            echo "Read the Docs version ${PREVIOUS_MINOR} was not hidden" >&2
+            exit 1
+          fi
