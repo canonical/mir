@@ -52,6 +52,8 @@ public:
     MOCK_METHOD(std::optional<uint32_t>, current_plane_id, (), (const, override));
     MOCK_METHOD(size_t, current_mode_index, (), (const, override));
     MOCK_METHOD(bool, page_flip, (graphics::atomic::PresentationState const&), (override));
+    MOCK_METHOD(bool, post_cursor, (), (override));
+    MOCK_METHOD(void, register_refresh_handler, (std::function<void()> const&), (override));
     MOCK_METHOD(bool, test_presentation, (graphics::atomic::PresentationState const&), (override));
     MOCK_METHOD(void, set_cursor_image, (gbm_bo*), (override));
     MOCK_METHOD(void, move_cursor, (geometry::Point), (override));
