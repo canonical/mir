@@ -281,9 +281,46 @@ auto mg::MultiplexingDisplay::apply_if_configuration_preserves_display_buffers(
 void mg::MultiplexingDisplay::configure(DisplayConfiguration const& conf)
 {
     auto const& real_conf = dynamic_cast<CompositeDisplayConfiguration const&>(conf);
+
+    // Snapshot every component before applying any change so a later
+    // configuration() failure cannot leave earlier components updated.
+    std::vector<std::unique_ptr<mg::DisplayConfiguration>> previous_configs;
+    previous_configs.reserve(displays.size());
+    for (auto const& display : displays)
+    {
+        previous_configs.push_back(display->configuration());
+    }
+
     for (auto i = 0u; i < displays.size(); ++i)
     {
-        displays[i]->configure(*real_conf.components[i]);
+        try
+        {
+            displays[i]->configure(*real_conf.components[i]);
+        }
+        catch (...)
+        {
+            // configure() may have partially applied; roll back this display
+            // and every earlier one. Later displays were never touched.
+            bool restore_failed = false;
+            for (auto j = static_cast<int>(i); j >= 0; --j)
+            {
+                try
+                {
+                    displays[j]->configure(*previous_configs[j]);
+                }
+                catch (...)
+                {
+                    restore_failed = true;
+                }
+            }
+            if (restore_failed)
+            {
+                BOOST_THROW_EXCEPTION((
+                    mg::Display::IncompleteConfigurationApplied{
+                        "Failure attempting to undo partially-applied configuration"}));
+            }
+            throw;
+        }
     }
 }
 
