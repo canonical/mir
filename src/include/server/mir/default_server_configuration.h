@@ -96,7 +96,6 @@ class SceneReport;
 }
 namespace graphics
 {
-class Platform;
 class Display;
 class DisplayReport;
 class DisplayConfigurationObserver;
