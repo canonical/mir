@@ -64,6 +64,7 @@ public:
     void undecorate(std::shared_ptr<scene::Surface> const& surface) override;
     void undecorate_all() override;
     void redecorate_all() override;
+    auto is_decorated(std::shared_ptr<scene::Surface> const& surface) -> bool override;
     auto compute_size_with_decorations(geometry::Size content_size, MirWindowType type,
         MirWindowState state) -> geometry::Size override;
 
