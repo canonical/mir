@@ -338,6 +338,8 @@ void ms::BasicIdleHub::on_session_unlock()
     auto state = synchronised_state.lock();
     if (!state->wake_lock.expired())
     {
+        // Poke before clearing session_locked: while locked the wake lock is ignored, so this wakes observers that
+        // went idle during the lock. Cancelling the alarm then lets the wake lock inhibit idle again.
         poke_locked(*state);
         alarm->cancel();
     }
