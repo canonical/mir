@@ -1,0 +1,7 @@
+name: Clean up package proxy CA
+description: Remove the package proxy CA from the runner after the job
+runs:
+  using: node24
+  main: main.js
+  post: post.js
+  post-if: always()

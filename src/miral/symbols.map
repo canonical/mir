@@ -823,3 +823,17 @@ global:
     typeinfo?for?miral::DecorationStyle;
   };
 } MIRAL_6.1;
+
+MIRAL_6.3 {
+global:
+  extern "C++" {
+    miral::HideCursor::?HideCursor*;
+    miral::HideCursor::HideCursor*;
+    miral::HideCursor::inactivity_timeout*;
+    miral::HideCursor::on_keyboard*;
+    miral::HideCursor::on_touch*;
+    miral::HideCursor::operator*;
+    miral::HideCursor::reveal_threshold*;
+    typeinfo?for?miral::HideCursor;
+  };
+} MIRAL_6.2;

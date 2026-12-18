@@ -14,7 +14,7 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 
-#include "include/server/mir/shell/keyboard_helper.h"
+#include "src/include/server/mir/shell/keyboard_helper.h"
 #include <mir/shell/accessibility_manager.h>
 #include <mir/shell/hover_click_transformer.h>
 #include <mir/shell/mousekeys_transformer.h>

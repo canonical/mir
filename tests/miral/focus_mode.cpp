@@ -40,6 +40,13 @@ struct FocusMode : mt::TestWindowManagerTools
 
     auto create_window(mir::shell::SurfaceSpecification creation_parameters) -> Window
     {
+        return create_window(creation_parameters, session);
+    }
+
+    auto create_window(
+        mir::shell::SurfaceSpecification creation_parameters,
+        std::shared_ptr<mir::scene::Session> const& owner) -> Window
+    {
         Window result;
 
         EXPECT_CALL(*window_manager_policy, advise_new_window(_))
@@ -49,7 +56,7 @@ struct FocusMode : mt::TestWindowManagerTools
 
         creation_parameters.type = mir_window_type_normal;
         creation_parameters.set_size({600, 400});
-        auto const surface = basic_window_manager.add_surface(session, creation_parameters, &create_surface);
+        auto const surface = basic_window_manager.add_surface(owner, creation_parameters, &create_surface);
         basic_window_manager.surface_ready(surface);
 
         // Clear the expectations used to capture parent & child
@@ -219,10 +226,37 @@ TEST_F(FocusMode, disabled_does_not_gain_focus_when_child_closes)
     auto child_of_disabled = create_window(params);
     ASSERT_THAT(window_manager_tools.select_active_window(child_of_disabled), Eq(child_of_disabled));
 
+    EXPECT_CALL(*window_manager_policy, advise_focus_gained(Property(&WindowInfo::window, Eq(focusable))));
     basic_window_manager.remove_surface(session, child_of_disabled);
 
     auto active = window_manager_tools.active_window();
     EXPECT_THAT(active, Eq(focusable));
+}
+
+// Regression test for a layer-shell desktop shell (owning a non-interactive panel) closing its
+// active launcher: focus should return to the other application's window.
+TEST_F(FocusMode, other_application_gains_focus_when_active_window_of_application_with_disabled_window_closes)
+{
+    auto const other_session = std::make_shared<mt::StubStubSession>();
+    basic_window_manager.add_session(other_session);
+
+    mir::shell::SurfaceSpecification params;
+
+    params.name = "other focusable";
+    params.focus_mode = mir_focus_mode_focusable;
+    auto other_focusable = create_window(params, other_session);
+
+    params.name = "disabled";
+    params.focus_mode = mir_focus_mode_disabled;
+    create_window(params);
+
+    params.name = "focusable";
+    params.focus_mode = mir_focus_mode_focusable;
+    auto focusable = create_window(params);
+    ASSERT_THAT(window_manager_tools.active_window(), Eq(focusable));
+
+    EXPECT_CALL(*window_manager_policy, advise_focus_gained(Property(&WindowInfo::window, Eq(other_focusable))));
+    basic_window_manager.remove_surface(session, focusable);
 }
 
 TEST_F(FocusMode, gains_focus_on_disabled_to_grabbing)

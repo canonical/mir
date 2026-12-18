@@ -229,6 +229,10 @@ mgc::CPUCopyOutputSurface::Impl::Impl(
               : nullptr}
 {
     ensure_storage_for_size();
+
+    // Don't leave our context current on the constructing thread; the caller may
+    // make_current() from another thread, which EGL forbids while it's bound here.
+    release_current();
 }
 
 void mgc::CPUCopyOutputSurface::Impl::ensure_storage_for_size()

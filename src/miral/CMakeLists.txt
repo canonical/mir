@@ -146,6 +146,7 @@ add_library(miral-external OBJECT
     decorations.cpp                     ${miral_include}/miral/decorations.h
     decoration_style.cpp                ${miral_include}/miral/decoration_style.h
     cursor_scale.cpp                    ${miral_include}/miral/cursor_scale.h
+    hide_cursor.cpp                     ${miral_include}/miral/hide_cursor.h
     mousekeys_config.cpp                ${miral_include}/miral/mousekeys_config.h
     output_filter.cpp                   ${miral_include}/miral/output_filter.h
     simulated_secondary_click.cpp       ${miral_include}/miral/simulated_secondary_click.h
@@ -229,26 +230,26 @@ add_custom_target(regenerate-miral-debian-symbols ${MIR_CHECK_MIRAL_SYMBOLS_DEFA
     WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
     VERBATIM)
 
+set(symbols_map_generator_command
+    ${PROJECT_SOURCE_DIR}/tools/symbols_map_generator/main.py
+    --library-name miral
+    --version ${MIRAL_VERSION}
+    "--symbols-map-path=${CMAKE_CURRENT_SOURCE_DIR}/symbols.map"
+    "--external-headers-directory=${PROJECT_SOURCE_DIR}/include/miral"
+    "--include-dirs=$<JOIN:$<TARGET_PROPERTY:miral,INTERFACE_INCLUDE_DIRECTORIES>,:>"
+)
+
 add_custom_target(
         generate-miral-symbols-map
-        COMMAND ${PROJECT_SOURCE_DIR}/tools/symbols_map_generator/main.py
-            --library-name miral
-            --version ${MIRAL_VERSION}
-            --symbols-map-path="${CMAKE_CURRENT_SOURCE_DIR}/symbols.map"
-            --external-headers-directory="${PROJECT_SOURCE_DIR}/include/miral"
-            --include-dirs "$<JOIN:$<TARGET_PROPERTY:miral,INTERFACE_INCLUDE_DIRECTORIES>,:>"
-        WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
+        COMMAND ${symbols_map_generator_command}
+        WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+        VERBATIM)
 
 add_custom_target(
         check-miral-symbols-map
-        COMMAND ${PROJECT_SOURCE_DIR}/tools/symbols_map_generator/main.py
-        --library-name miral
-        --version ${MIRAL_VERSION}
-        --symbols-map-path="${CMAKE_CURRENT_SOURCE_DIR}/symbols.map"
-        --external-headers-directory="${PROJECT_SOURCE_DIR}/include/miral"
-        --include-dirs "$<JOIN:$<TARGET_PROPERTY:miral,INTERFACE_INCLUDE_DIRECTORIES>,:>"
-        --diff
-        WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
+        COMMAND ${symbols_map_generator_command} --diff
+        WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+        VERBATIM)
 
 configure_file(
     ${CMAKE_CURRENT_SOURCE_DIR}/miral.pc.in
