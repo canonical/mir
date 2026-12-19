@@ -122,3 +122,11 @@ global:
   };
 local: *;
 };
+
+MIROIL_11.1 {
+global:
+  extern "C++" {
+    miroil::DisplayConfigurationControllerWrapper::base_configuration*;
+  };
+local: *;
+} MIROIL_11.0;

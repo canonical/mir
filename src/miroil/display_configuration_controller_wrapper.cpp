@@ -19,6 +19,11 @@
 
 namespace miroil {
 
+std::shared_ptr<mir::graphics::DisplayConfiguration> DisplayConfigurationControllerWrapper::base_configuration()
+{
+    return wrapped->base_configuration();
+}
+
 void DisplayConfigurationControllerWrapper::set_base_configuration(std::shared_ptr<mir::graphics::DisplayConfiguration> const& conf)
 {
     wrapped->set_base_configuration(conf);
