@@ -89,3 +89,5 @@ libmiroil.so.11 libmiroil11 #MINVER#
  (c++|arch-bits=64)"miroil::EventBuilder::make_pointer_event(long, std::chrono::duration<long, std::ratio<1l, 1000000000l> >, unsigned int, MirPointerAction, unsigned int, float, float, float, float, float, float)@MIROIL_11.0" 2.32.0
  (c++|arch-bits=64)"miroil::EventBuilder::make_touch_event(long, std::chrono::duration<long, std::ratio<1l, 1000000000l> >, unsigned int)@MIROIL_11.0" 2.32.0
  (c++|arch-bits=64)"miroil::Surface::set_keymap(long, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&)@MIROIL_11.0" 2.32.0
+ (optional)MIROIL_11.1@MIROIL_11.1 2.32.0
+ (c++)"miroil::DisplayConfigurationControllerWrapper::base_configuration()@MIROIL_11.1" 2.32.0

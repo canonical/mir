@@ -37,6 +37,8 @@ public:
     DisplayConfigurationControllerWrapper(std::shared_ptr<mir::shell::DisplayConfigurationController> const& wrapped);
     ~DisplayConfigurationControllerWrapper() = default;
 
+    std::shared_ptr<mir::graphics::DisplayConfiguration> base_configuration();
+
     /**
      * Set the base display configuration.
      *
