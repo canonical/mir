@@ -7,6 +7,7 @@ set(
   test_surface_stack_with_compositor.cpp
   test_display_server_main_loop_events.cpp
   test_server_client_types.cpp
+  test_wayland_socket_permissions.cpp
 )
 
 add_subdirectory(compositor/)
@@ -38,7 +39,11 @@ if (MIR_USE_PRECOMPILED_HEADERS)
   )
 endif()
 
-add_dependencies(mir_integration_tests GMock)
+# The Wayland socket permission tests load both platform modules at runtime.
+add_dependencies(mir_integration_tests GMock mirplatformgraphicsstub mirplatforminputstub)
+
+# Let the Wayland socket tests inject a chmod failure.
+target_link_options(mir_integration_tests PRIVATE "LINKER:--wrap=chmod")
 
 target_link_libraries(
   mir_integration_tests
