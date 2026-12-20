@@ -369,6 +369,16 @@ private:
         }
     }
 
+    static void handle_axis_discrete(void* data, wl_pointer*, uint32_t, int32_t)
+    {
+        ++static_cast<PointerClient*>(data)->axis_discrete_events;
+    }
+
+    static void handle_axis_value120(void* data, wl_pointer*, uint32_t, int32_t value120)
+    {
+        static_cast<PointerClient*>(data)->last_axis_value120 = value120;
+    }
+
     static void handle_cancelled(void* data, wl_data_source*)
     {
         static_cast<PointerClient*>(data)->drag_cancelled = true;
@@ -423,14 +433,8 @@ private:
         .frame = [](void*, wl_pointer*) {},
         .axis_source = [](void*, wl_pointer*, uint32_t) {},
         .axis_stop = [](void*, wl_pointer*, uint32_t, uint32_t) {},
-        .axis_discrete = [](void* data, wl_pointer*, uint32_t, int32_t)
-            {
-                ++static_cast<PointerClient*>(data)->axis_discrete_events;
-            },
-        .axis_value120 = [](void* data, wl_pointer*, uint32_t, int32_t value120)
-            {
-                static_cast<PointerClient*>(data)->last_axis_value120 = value120;
-            },
+        .axis_discrete = &handle_axis_discrete,
+        .axis_value120 = &handle_axis_value120,
         .axis_relative_direction = [](void*, wl_pointer*, uint32_t, uint32_t) {}};
 #pragma GCC diagnostic pop
 
