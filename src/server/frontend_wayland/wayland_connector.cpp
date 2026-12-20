@@ -46,6 +46,7 @@
 #include <mir/frontend/wayland.h>
 #include <mir/wayland/resource.h>
 
+#include <filesystem>
 #include <future>
 #include <optional>
 #include <sys/eventfd.h>
@@ -412,9 +413,27 @@ mf::WaylandConnector::WaylandConnector(
     {
         if (arw_socket)
         {
-            chmod((std::string{std::getenv("XDG_RUNTIME_DIR")} + "/" + wayland_display).c_str(),
-                  S_IRUSR|S_IWUSR| S_IRGRP|S_IWGRP | S_IROTH|S_IWOTH);
-        };
+            auto socket_path = std::filesystem::path{wayland_display};
+            if (socket_path.is_relative())
+            {
+                auto const runtime_dir = std::getenv("XDG_RUNTIME_DIR");
+                if (!runtime_dir || !*runtime_dir)
+                {
+                    BOOST_THROW_EXCEPTION(std::system_error(
+                        ENOENT, std::system_category(),
+                        "XDG_RUNTIME_DIR is required for a relative Wayland socket path"));
+                }
+
+                socket_path = std::filesystem::path{runtime_dir} / socket_path;
+            }
+
+            constexpr auto mode = S_IRUSR | S_IWUSR | S_IRGRP | S_IWGRP | S_IROTH | S_IWOTH;
+            if (chmod(socket_path.c_str(), mode) == -1)
+            {
+                BOOST_THROW_EXCEPTION(std::system_error(
+                    errno, std::system_category(), "Failed to make Wayland socket accessible: " + socket_path.string()));
+            }
+        }
 
         this->wayland_display = wayland_display;
     }
