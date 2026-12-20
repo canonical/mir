@@ -464,6 +464,10 @@ mf::WaylandConnector::WaylandConnector(
                 connect_handlers.erase(handler_iter);
                 callback(client.client_session());
             }
+        },
+        [this](int fd)
+        {
+            connect_handlers.erase(fd);
         });
 
     pause_source = wl_event_loop_add_fd(wayland_loop, pause_signal, WL_EVENT_READABLE, &halt_eventloop, display.get());
@@ -554,7 +558,7 @@ int mf::WaylandConnector::client_socket_fd(
         {
             auto& fd = sockets->fds[ClientSocketPair::server];
             if (callback)
-                connect_handlers.emplace(fd, std::move(callback));
+                connect_handlers.insert_or_assign(fd, std::move(callback));
 
             if (wl_client_create(display.get(), fd))
             {
