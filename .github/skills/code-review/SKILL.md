@@ -22,10 +22,15 @@ before reporting anything else.
 
 - **ABI.** Follow `.github/instructions/abi-symbols.instructions.md`; the
   procedure differs by library. MirAL and MirOil use the symbol-map and Debian
-  symbol regeneration targets. mirserver has no stable ABI: every symbol change
-  needs a `MIRSERVER_ABI` bump and `tools/update_package_abis.sh`, and there is
-  no `regenerate-mirserver-debian-symbols` target. Version bumps are
-  once-per-release-cycle, so check whether one already happened.
+  symbol regeneration targets. For mirserver, verify that a changed symbol is
+  exported by `src/server/symbols.map` before requesting ABI metadata changes:
+  internal classes outside the public include tree whose symbols are absent from
+  the map do not change the exported ABI. Exported symbol changes require the
+  `MIRSERVER_ABI`/project-version and package ABI procedure in the instructions;
+  there is no `regenerate-mirserver-debian-symbols` target. These version bumps
+  are once per release cycle, so check whether they have already happened, while
+  still verifying that the symbol map and package metadata reflect exported
+  additions.
 - **Wayland.** Report errors on the resource that defines the rule, not the
   resource of the method being executed. Trace resource lifetime when a peer
   resource can be destroyed first. Check version negotiation against older

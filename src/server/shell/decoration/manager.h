@@ -56,6 +56,9 @@ public:
     /// Used to pick up a change of decoration style
     virtual void redecorate_all() = 0;
 
+    /// Whether the window is currently decorated
+    virtual auto is_decorated(std::shared_ptr<scene::Surface> const& surface) -> bool = 0;
+
     /// Compute the corresponding size
     virtual auto compute_size_with_decorations(geometry::Size content_size, MirWindowType type, MirWindowState state)
     -> geometry::Size = 0;
