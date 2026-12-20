@@ -141,6 +141,10 @@ struct PointerClient
     std::atomic<bool> drag_dropped{};
     std::atomic<bool> drag_entered{};
     std::atomic<bool> drag_performed{};
+    /// The wl_seat (and so wl_pointer) version to bind, capped by what the server offers.
+    uint32_t seat_version{5};
+    std::atomic<int> axis_discrete_events{};
+    std::atomic<int> last_axis_value120{};
 
     operator std::function<void(wl_display*)>()
     {
@@ -304,7 +308,8 @@ private:
             self->shm = static_cast<wl_shm*>(wl_registry_bind(registry, id, &wl_shm_interface, 1));
         else if (std::string_view(interface) == wl_seat_interface.name)
             self->seat =
-                static_cast<wl_seat*>(wl_registry_bind(registry, id, &wl_seat_interface, std::min(version, 5u)));
+                static_cast<wl_seat*>(
+                    wl_registry_bind(registry, id, &wl_seat_interface, std::min(version, self->seat_version)));
         else if (std::string_view(interface) == wl_data_device_manager_interface.name)
             self->data_device_manager = static_cast<wl_data_device_manager*>(
                 wl_registry_bind(registry, id, &wl_data_device_manager_interface, std::min(version, 3u)));
@@ -364,6 +369,16 @@ private:
         }
     }
 
+    static void handle_axis_discrete(void* data, wl_pointer*, uint32_t, int32_t)
+    {
+        ++static_cast<PointerClient*>(data)->axis_discrete_events;
+    }
+
+    static void handle_axis_value120(void* data, wl_pointer*, uint32_t, int32_t value120)
+    {
+        static_cast<PointerClient*>(data)->last_axis_value120 = value120;
+    }
+
     static void handle_cancelled(void* data, wl_data_source*)
     {
         static_cast<PointerClient*>(data)->drag_cancelled = true;
@@ -406,7 +421,7 @@ private:
         void (*close)(void *data, wl_proxy *xdg_toplevel);
     } constexpr xdg_toplevel_listener{ .configure = &handle_toplevel_configure, .close = &handle_toplevel_close };
 
-    /// Only the events up to wl_pointer version 5 can arrive, as that is the version bound above.
+    /// Only the events up to `seat_version` can arrive, as that is the version bound above.
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wmissing-field-initializers"
     static inline wl_pointer_listener const pointer_listener{
@@ -418,8 +433,8 @@ private:
         .frame = [](void*, wl_pointer*) {},
         .axis_source = [](void*, wl_pointer*, uint32_t) {},
         .axis_stop = [](void*, wl_pointer*, uint32_t, uint32_t) {},
-        .axis_discrete = [](void*, wl_pointer*, uint32_t, int32_t) {},
-        .axis_value120 = [](void*, wl_pointer*, uint32_t, int32_t) {},
+        .axis_discrete = &handle_axis_discrete,
+        .axis_value120 = &handle_axis_value120,
         .axis_relative_direction = [](void*, wl_pointer*, uint32_t, uint32_t) {}};
 #pragma GCC diagnostic pop
 
@@ -589,6 +604,18 @@ struct PointerFullscreen : miral::TestServer
         pointer_client.roundtrip();
     }
 
+    void scroll_vertically(mir::events::ScrollAxisV scroll)
+    {
+        pointer_device->if_started_then(
+            [scroll](auto* sink, auto* builder)
+            {
+                sink->handle_input(builder->pointer_event(
+                    std::nullopt, mir_pointer_action_motion, 0, pointer_inside_restored, DisplacementF{0, 0},
+                    mir_pointer_axis_source_wheel, {}, scroll));
+            });
+        pointer_client.roundtrip();
+    }
+
     void pointer_button(bool pressed)
     {
         pointer_device->if_started_then(
@@ -724,4 +751,18 @@ TEST_F(PointerFullscreen, releasing_pointer_drops_drag_and_next_press_is_deliver
     pointer_client.roundtrip();
     pointer_button(true);
     EXPECT_TRUE(wait_for_client([this] { return pointer_client.button_presses == 2; }));
+}
+
+/// wl_pointer.axis_discrete is deprecated from version 8, where axis_value120 replaces it.
+TEST_F(PointerFullscreen, wheel_detent_without_value120_reaches_a_v8_client_as_value120)
+{
+    pointer_client.seat_version = 8;
+    start_server_and_client();
+    move_pointer_to(pointer_inside_restored);
+
+    // A whole detent with no high-resolution value, as some input sources report it.
+    scroll_vertically({DeltaYF{0}, DeltaY{-1}, DeltaY{0}, false});
+
+    EXPECT_TRUE(wait_for_client([this] { return pointer_client.last_axis_value120 == -120; }));
+    EXPECT_THAT(pointer_client.axis_discrete_events.load(), Eq(0));
 }
