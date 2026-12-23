@@ -73,6 +73,10 @@ public:
     mw::Weak<mw::XdgWmBase> const wm_base;
 
 private:
+    /// Creating an xdg_surface does not give the wl_surface a role, so it may have been given one since then
+    template<typename Role>
+    void ensure_can_set_role() const;
+
     mw::Weak<WindowWlSurfaceRole> window_role_;
     mw::Weak<WlSurface> const surface;
     /// Serials of configure events sent on this xdg_surface that have not yet been
@@ -161,7 +165,9 @@ void mf::XdgShellStable::Instance::get_xdg_surface(wl_resource* new_shell_surfac
     auto* const wl_surface = WlSurface::from(surface);
     // `xdg_shell` spec states any existing role is invalid:
     // It is illegal to create an xdg_surface for a wl_surface which already has an assigned role...
-    if (wl_surface->has_role())
+    // The role outlives its role object, so a surface that used to have a role not based on xdg_surface is refused too.
+    if (wl_surface->has_role() ||
+        !(wl_surface->can_set_role<XdgToplevelStable>() || wl_surface->can_set_role<XdgPopupStable>()))
     {
         throw mw::ProtocolError{
             resource,
@@ -194,6 +200,27 @@ mf::XdgSurfaceStable::XdgSurfaceStable(
 {
 }
 
+template<typename Role>
+void mf::XdgSurfaceStable::ensure_can_set_role() const
+{
+    if (surface.value().can_set_role<Role>() && !surface.value().has_role())
+        return;
+
+    // `role` is defined by xdg_wm_base, so that is the object to report it on
+    if (wm_base)
+    {
+        throw mw::ProtocolError{
+            wm_base.value().resource,
+            mw::XdgWmBase::Error::role,
+            "Surface already has a role"};
+    }
+
+    throw mw::ProtocolError{
+        resource,
+        mw::generic_error_code,
+        "Surface already has a role"};
+}
+
 void mf::XdgSurfaceStable::get_toplevel(wl_resource* new_toplevel)
 {
     if (!surface)
@@ -210,6 +237,9 @@ void mf::XdgSurfaceStable::get_toplevel(wl_resource* new_toplevel)
             Error::already_constructed,
             "Tried to create toplevel on surface with existing role"};
     }
+
+    ensure_can_set_role<XdgToplevelStable>();
+
     auto toplevel = new XdgToplevelStable{new_toplevel, this, &surface.value()};
     window_role_ = mw::make_weak<WindowWlSurfaceRole>(toplevel);
 }
@@ -252,6 +282,8 @@ void mf::XdgSurfaceStable::get_popup(
             Error::already_constructed,
             "Tried to create popup on surface with existing role"};
     }
+
+    ensure_can_set_role<XdgPopupStable>();
 
     auto popup = new XdgPopupStable{new_popup, this, parent_role, *xdg_positioner, &surface.value()};
     window_role_ = mw::make_weak<WindowWlSurfaceRole>(popup);
@@ -310,6 +342,7 @@ mf::XdgPopupStable::XdgPopupStable(
     WlSurface* surface)
     : mw::XdgPopup(new_resource, Version<5>()),
       WindowWlSurfaceRole(
+          typeid(XdgPopupStable),
           xdg_surface->xdg_shell.wayland_executor,
           &xdg_surface->xdg_shell.seat,
           mw::XdgPopup::client,
@@ -460,6 +493,7 @@ void mf::XdgPopupStable::destroy_role() const
 mf::XdgToplevelStable::XdgToplevelStable(wl_resource* new_resource, XdgSurfaceStable* xdg_surface, WlSurface* surface)
     : mw::XdgToplevel(new_resource, Version<5>()),
       WindowWlSurfaceRole(
+          typeid(XdgToplevelStable),
           xdg_surface->xdg_shell.wayland_executor,
           &xdg_surface->xdg_shell.seat,
           mw::XdgToplevel::client,

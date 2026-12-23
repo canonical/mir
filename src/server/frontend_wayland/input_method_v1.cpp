@@ -22,6 +22,7 @@
 #include <mir/scene/surface.h>
 #include <mir/geometry/rectangles.h>
 #include <mir/log.h>
+#include <mir/wayland/protocol_error.h>
 #include "wl_surface.h"
 #include "output_manager.h"
 #include "window_wl_surface_role.h"
@@ -442,6 +443,7 @@ private:
             std::shared_ptr<SurfaceRegistry> const& surface_registry)
             : wayland::InputPanelSurfaceV1(id, Version<1>()),
               WindowWlSurfaceRole(
+                  typeid(InputPanelSurfaceV1),
                   *wayland_executor,
                   seat,
                   wayland::InputPanelSurfaceV1::client,
@@ -552,11 +554,21 @@ private:
 
     void get_input_panel_surface(wl_resource* id, wl_resource* surface) override
     {
+        auto* const wl_surface = WlSurface::from(surface);
+        if (!wl_surface->can_set_role<InputPanelSurfaceV1>() || wl_surface->has_role())
+        {
+            // zwp_input_panel_v1 does not define any errors
+            throw wayland::ProtocolError{
+                resource,
+                wayland::generic_error_code,
+                "Surface already has a role"};
+        }
+
         new InputPanelSurfaceV1(
             id,
             wayland_executor,
             seat,
-            WlSurface::from(surface),
+            wl_surface,
             shell,
             output_manager,
             text_input_hub,

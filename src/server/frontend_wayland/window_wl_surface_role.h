@@ -33,6 +33,7 @@
 
 #include <optional>
 #include <chrono>
+#include <typeinfo>
 
 struct wl_client;
 struct wl_resource;
@@ -68,7 +69,9 @@ class WindowWlSurfaceRole
       public OutputConfigListener
 {
 public:
+    /// \param role_type The type of the final class, which is what the surface remembers as its role
     WindowWlSurfaceRole(
+        std::type_info const& role_type,
         Executor& wayland_executor,
         WlSeat* seat,
         wayland::Client* client,

@@ -9,8 +9,8 @@ IMPORTANT: Read the `.kb/agents.md` file.
 
 ## §1 - One role per surface
 
-- A `wl_surface` takes at most one role type for its lifetime. [`clear_role()`](../wl_surface.cpp) resets `role` to `null_role` while preserving `previous_role_type`, so [`can_set_role_type()`](../wl_surface.cpp) admits only the original role type.
-- [`set_role()`](../wl_surface.cpp) throws `std::runtime_error` (not `wayland::ProtocolError`) on role-type mismatch and does not check `has_role()`; callers must guard `has_role()` and `can_set_role<T>()` to raise protocol role errors and avoid overwriting an active same-type role.
+- A `wl_surface` takes at most one role type for its lifetime. [`clear_role()`](../wl_surface.cpp) resets `role` to `null_role` while preserving `previous_role_type`, so [`can_set_role_type()`](../wl_surface.cpp) admits only the original role type. [`WindowWlSurfaceRole`](../window_wl_surface_role.cpp) sets the role from its ctor, where `typeid(*this)` is not the final class yet, so each subclass passes its own `typeid` as `role_type`.
+- [`set_role()`](../wl_surface.cpp) throws `std::runtime_error` (not `wayland::ProtocolError`) on role-type mismatch and does not check `has_role()`; callers must guard `has_role()` and `can_set_role<T>()` to raise protocol role errors and avoid overwriting an active same-type role. `xdg_surface` is not a role, so [`XdgSurfaceStable`](../xdg_shell_stable.cpp) checks again in `get_toplevel()`/`get_popup()`.
 
 ## §2 - Subsurface order before role commit
 

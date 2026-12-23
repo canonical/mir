@@ -276,7 +276,7 @@ void mf::LayerShellV1::Instance::get_layer_surface(
     }
 
     auto* const wl_surface = WlSurface::from(surface);
-    if (!wl_surface->can_set_role<LayerSurfaceV1>())
+    if (!wl_surface->can_set_role<LayerSurfaceV1>() || wl_surface->has_role())
     {
         throw wayland::ProtocolError{
             resource,
@@ -302,6 +302,7 @@ mf::LayerSurfaceV1::LayerSurfaceV1(
     MirDepthLayer layer)
     : mw::LayerSurfaceV1(new_resource, Version<4>()),
       WindowWlSurfaceRole(
+          typeid(LayerSurfaceV1),
           layer_shell.wayland_executor,
           &layer_shell.seat,
           wayland::LayerSurfaceV1::client,

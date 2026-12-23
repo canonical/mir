@@ -21,6 +21,7 @@
 #include <mir/shell/surface_specification.h>
 #include <mir/frontend/surface.h>
 #include <mir/log.h>
+#include <mir/wayland/protocol_error.h>
 
 namespace mf = mir::frontend;
 namespace mw = mir::wayland;
@@ -45,7 +46,14 @@ public:
         std::shared_ptr<SurfaceRegistry> const& surface_registry) :
         ShellSurface(new_resource, Version<1>()),
         WindowWlSurfaceRole{
-            wayland_executor, &seat, wayland::ShellSurface::client, surface, shell, output_manager, surface_registry}
+            typeid(WlShellSurface),
+            wayland_executor,
+            &seat,
+            wayland::ShellSurface::client,
+            surface,
+            shell,
+            output_manager,
+            surface_registry}
     {
     }
 
@@ -253,10 +261,21 @@ private:
 
         void get_shell_surface(wl_resource* new_shell_surface, wl_resource* surface) override
         {
+            auto* const wl_surface = WlSurface::from(surface);
+            // From the spec:
+            //   Only one shell surface can be associated with a given surface.
+            if (!wl_surface->can_set_role<WlShellSurface>() || wl_surface->has_role())
+            {
+                throw mw::ProtocolError{
+                    resource,
+                    Error::role,
+                    "Surface already has a role"};
+            }
+
             new WlShellSurface(
                 new_shell_surface,
                 shell->wayland_executor,
-                WlSurface::from(surface),
+                wl_surface,
                 shell->shell,
                 shell->seat,
                 shell->output_manager,
