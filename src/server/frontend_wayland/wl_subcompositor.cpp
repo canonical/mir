@@ -147,6 +147,11 @@ auto mf::WlSubsurface::synchronized() const -> bool
     return synchronized_ || parent_synchronized;
 }
 
+auto mf::WlSubsurface::has_cached_state() const -> bool
+{
+    return cached_state.has_value();
+}
+
 auto mf::WlSubsurface::scene_surface() const -> std::optional<std::shared_ptr<scene::Surface>>
 {
     return parent ?

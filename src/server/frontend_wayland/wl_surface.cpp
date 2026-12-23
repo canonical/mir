@@ -765,14 +765,19 @@ void mf::WlSurface::advise_foreign_buffer_content_changed(std::shared_ptr<graphi
 
 void mf::WlSurface::commit()
 {
-    if (pending.offset && *pending.offset == offset_)
-        pending.offset = std::nullopt;
+    // Values equal to the applied ones can only be dropped if there is no cached state: they may be
+    // reverting a change that is cached, and has yet to be applied.
+    if (!role->has_cached_state())
+    {
+        if (pending.offset && *pending.offset == offset_)
+            pending.offset = std::nullopt;
 
-    // The same input shape could be represented by the same rectangles in a different order, or even
-    // different rectangles. We don't check for that, however, because it would only cause an unnecessary
-    // update and not do any real harm. Checking for identical vectors should cover most cases.
-    if (pending.input_shape && *pending.input_shape == input_shape)
-        pending.input_shape = std::nullopt;
+        // The same input shape could be represented by the same rectangles in a different order, or even
+        // different rectangles. We don't check for that, however, because it would only cause an unnecessary
+        // update and not do any real harm. Checking for identical vectors should cover most cases.
+        if (pending.input_shape && *pending.input_shape == input_shape)
+            pending.input_shape = std::nullopt;
+    }
 
     auto const [acquire_syncpoint, release_syncpoint] = [&]() -> std::pair<std::optional<SyncPoint>, std::optional<SyncPoint>>
         {

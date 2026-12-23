@@ -39,6 +39,8 @@ class WlSurfaceRole
 {
 public:
     virtual bool synchronized() const { return false; }
+    /// Whether the role is holding on to committed state that has not been applied to the surface yet.
+    virtual bool has_cached_state() const { return false; }
     virtual auto total_offset() const -> geometry::Displacement { return {}; }
     virtual auto scene_surface() const -> std::optional<std::shared_ptr<scene::Surface>> = 0;
     virtual void refresh_surface_data_now() = 0;
