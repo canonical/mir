@@ -234,7 +234,16 @@ void mf::SessionLockV1::get_lock_surface(wl_resource* id, wl_resource* surface_r
             " does not map to a valid Mir output ID"));
     }
 
-    new SessionLockSurfaceV1{id, manager, WlSurface::from(surface_resource), output_id.value()};
+    auto* const wl_surface = WlSurface::from(surface_resource);
+    if (!wl_surface->can_set_role<SessionLockSurfaceV1>() || wl_surface->has_role())
+    {
+        throw mw::ProtocolError{
+            resource,
+            Error::role,
+            "Surface already has a role"};
+    }
+
+    new SessionLockSurfaceV1{id, manager, wl_surface, output_id.value()};
 }
 
 void mf::SessionLockV1::destroy()
@@ -287,6 +296,7 @@ mf::SessionLockSurfaceV1::SessionLockSurfaceV1(
     graphics::DisplayConfigurationOutputId output_id)
     : mw::SessionLockSurfaceV1(new_resource, Version<1>()),
       WindowWlSurfaceRole(
+          typeid(SessionLockSurfaceV1),
           manager.wayland_executor,
           &manager.seat,
           mw::SessionLockSurfaceV1::client,

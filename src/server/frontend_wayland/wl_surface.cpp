@@ -221,11 +221,16 @@ void mf::WlSurface::on_scene_surface_created(SceneSurfaceCreatedCallback&& callb
 
 void mf::WlSurface::set_role(WlSurfaceRole* role_)
 {
+    set_role(role_, typeid(*role_));
+}
+
+void mf::WlSurface::set_role(WlSurfaceRole* role_, std::type_info const& role_type)
+{
     // It is valid to re-assign the same role in most wayland protocols.
-    if (!can_set_role_type(&typeid(*role_)))
+    if (!can_set_role_type(&role_type))
         BOOST_THROW_EXCEPTION(std::runtime_error("Surface already has a different role"));
     role = role_;
-    previous_role_type = &typeid(*role_);
+    previous_role_type = &role_type;
 }
 
 void mf::WlSurface::clear_role()

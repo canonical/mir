@@ -197,6 +197,8 @@ public:
 
     void update_surface_spec(shell::SurfaceSpecification const& spec);
     void set_role(WlSurfaceRole* role_);
+    /// For base classes that set the role from their constructor, where typeid(*role_) is not the final type yet
+    void set_role(WlSurfaceRole* role_, std::type_info const& role_type);
     void clear_role();
     void set_pending_offset(std::optional<geometry::Displacement> const& offset);
     void add_subsurface(WlSubsurface* child);

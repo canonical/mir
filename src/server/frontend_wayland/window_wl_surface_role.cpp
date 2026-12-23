@@ -62,6 +62,7 @@ inline void clear_pending_if_unchanged(std::optional<T>& pending, T& cache)
 }
 
 mf::WindowWlSurfaceRole::WindowWlSurfaceRole(
+    std::type_info const& role_type,
     Executor& wayland_executor,
     WlSeat* seat,
     mw::Client* client,
@@ -81,7 +82,7 @@ mf::WindowWlSurfaceRole::WindowWlSurfaceRole(
       surface_registry{surface_registry}
 {
     spec().type = mir_window_type_freestyle;
-    surface->set_role(this);
+    surface->set_role(this, role_type);
     output_manager->add_listener(this);
 }
 
