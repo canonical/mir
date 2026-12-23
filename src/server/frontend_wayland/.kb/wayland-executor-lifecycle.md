@@ -21,16 +21,17 @@ IMPORTANT: Read the `.kb/agents.md` file.
 ## Queue and state
 
 - [`State`](../wayland_executor.cpp) holds the work queue, `shared_ptr`-shared between [`WaylandExecutor`](../wayland_executor.h) and `EventLoopDestroyedHandler`; `wl_event_source` stores raw `State*`.
-- [`enqueue()`](../wayland_executor.cpp) checks `State::on_wayland_thread` first (runs inline if `true`), else double-checked locking on atomic `ExecutionState` (`Running`/`TerminationRequested`/`Stopped`) rejects off-thread work once not `Running`.
-- `State::on_wayland_thread` is a `static thread_local` flag that marks the current thread as a Wayland thread without identifying which event loop it dispatches. `enqueue_termination()` and `drain()` clear it on the calling thread.
-- `State` ctor queues an initial item setting `on_wayland_thread = true`; `WaylandExecutor` ctor writes `eventfd` because `State` ctor cannot notify the loop.
+- [`enqueue()`](../wayland_executor.cpp) checks atomic `ExecutionState` (`Running`/`TerminationRequested`/`Stopped`) first and rejects work from any thread once not `Running`. While `Running`, work spawned on this executor's own `State::wayland_thread` runs inline; other work is queued using double-checked locking on `ExecutionState`.
+- `State::wayland_thread` identifies the thread `State::on_notify()` last ran on (0 until its first run). It is per executor, so the dispatch thread of another event loop queues work like any other thread, and is updated on every wakeup as `WaylandConnector` `stop()`/`start()` (server pause/resume) replaces the dispatch thread.
+- `this_thread_id()` hands out process-unique thread identifiers. Do not substitute `std::thread::id`, which can be reused after the dispatch thread exits.
+- `WaylandExecutor` ctor writes `eventfd` so that the first loop dispatch runs `State::on_notify()` and records the thread.
 - [`WaylandExecutor::spawn()`](../wayland_executor.cpp) writes `1` to `notify_fd` (`EFD_SEMAPHORE`) unconditionally after `enqueue()`, even on inline execution or post-termination drop. `State::on_notify()` reads one semaphore unit (`eventfd_read`) per wakeup while draining all of `workqueue`, leaving surplus counts that cause benign empty wakeups.
 - `State::on_notify()` catches all exceptions (`catch (...)`) from queued items and logs at `critical`; inline `spawn()` on the Wayland thread propagates exceptions to the caller (skipping `eventfd_write`).
 
 ## Termination and destruction
 
-- [`~WaylandExecutor()`](../wayland_executor.cpp) moves `state` into a cleanup functor and calls `enqueue_termination()`: if `Running`, pushes to queue front, clears `on_wayland_thread` on the destroying thread, sets `TerminationRequested`.
-- `EventLoopDestroyedHandler::on_destroyed()` calls `drain()` first: if `TerminationRequested`, runs only `workqueue.front()` (removes `wl_event_source`, releases executor's moved `state`), clears `on_wayland_thread`, sets `Stopped`, and discards remaining functors (`workqueue.clear()`). Still holding the queue lock, `on_destroyed()` removes `source` only if `work_queue.use_count() != 1` (1 means the termination functor already removed it, avoiding double-free).
+- [`~WaylandExecutor()`](../wayland_executor.cpp) moves `state` into a cleanup functor and calls `enqueue_termination()`: if `Running`, pushes to queue front, sets `TerminationRequested`.
+- `EventLoopDestroyedHandler::on_destroyed()` calls `drain()` first: if `TerminationRequested`, runs only `workqueue.front()` (removes `wl_event_source`, releases executor's moved `state`), sets `Stopped`, and discards remaining functors (`workqueue.clear()`). Still holding the queue lock, `on_destroyed()` removes `source` only if `work_queue.use_count() != 1` (1 means the termination functor already removed it, avoiding double-free).
 - `State::on_notify()` calls `remove_destruction_handler_for_loop()` once `state != Running`.
 
 ## Platform details

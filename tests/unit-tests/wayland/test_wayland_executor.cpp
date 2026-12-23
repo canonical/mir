@@ -35,6 +35,18 @@ MATCHER(FdIsReadable, "")
     return mt::fd_is_readable(mir::Fd{mir::IntOwnedFd{arg}});
 }
 
+namespace
+{
+void dispatch_pending(wl_event_loop* loop)
+{
+    mir::Fd const loop_fd{mir::IntOwnedFd{wl_event_loop_get_fd(loop)}};
+    while (mt::fd_is_readable(loop_fd))
+    {
+        wl_event_loop_dispatch(loop, 0);
+    }
+}
+}
+
 class WaylandExecutorTest : public Test {
 public:
     WaylandExecutorTest()
@@ -164,4 +176,81 @@ TEST_F(WaylandExecutorTest, spawning_is_threadsafe)
     }
 
     EXPECT_THAT(counter, Eq(thread_count));
+}
+
+TEST_F(WaylandExecutorTest, task_spawned_from_another_executors_loop_is_run_on_its_own_loop)
+{
+    mf::WaylandExecutor executor{the_event_loop};
+    dispatch_pending(the_event_loop);
+
+    std::thread::id executed_on;
+    std::jthread{
+        [&executor, &executed_on]()
+        {
+            auto const other_loop = wl_event_loop_create();
+            {
+                mf::WaylandExecutor other_executor{other_loop};
+                other_executor.spawn(
+                    [&executor, &executed_on]()
+                    {
+                        executor.spawn([&executed_on]() { executed_on = std::this_thread::get_id(); });
+                    });
+                dispatch_pending(other_loop);
+            }
+            wl_event_loop_destroy(other_loop);
+        }}.join();
+
+    EXPECT_THAT(executed_on, Eq(std::thread::id{}));
+
+    dispatch_pending(the_event_loop);
+
+    EXPECT_THAT(executed_on, Eq(std::this_thread::get_id()));
+}
+
+TEST_F(WaylandExecutorTest, task_spawned_from_loop_thread_is_dropped_after_loop_is_destroyed_on_another_thread)
+{
+    auto const loop = wl_event_loop_create();
+    mf::WaylandExecutor executor{loop};
+    dispatch_pending(loop);
+
+    std::jthread{[loop]() { wl_event_loop_destroy(loop); }}.join();
+
+    bool executed{false};
+    executor.spawn([&executed]() { executed = true; });
+
+    EXPECT_FALSE(executed);
+}
+
+TEST_F(WaylandExecutorTest, task_spawned_from_new_thread_after_loop_thread_exits_is_not_run_on_that_thread)
+{
+    mf::WaylandExecutor executor{the_event_loop};
+    std::jthread{[this]() { dispatch_pending(the_event_loop); }}.join();
+
+    // The new thread is likely to be given the std::thread::id of the one that just exited
+    bool executed{false};
+    std::jthread{[&executor, &executed]() { executor.spawn([&executed]() { executed = true; }); }}.join();
+
+    EXPECT_FALSE(executed);
+
+    dispatch_pending(the_event_loop);
+
+    EXPECT_TRUE(executed);
+}
+
+TEST_F(WaylandExecutorTest, task_spawned_from_loop_is_run_immediately_after_loop_moves_to_another_thread)
+{
+    mf::WaylandExecutor executor{the_event_loop};
+    std::jthread{[this]() { dispatch_pending(the_event_loop); }}.join();
+
+    bool executed_immediately{false};
+    executor.spawn(
+        [&executor, &executed_immediately]()
+        {
+            bool executed{false};
+            executor.spawn([&executed]() { executed = true; });
+            executed_immediately = executed;
+        });
+    dispatch_pending(the_event_loop);
+
+    EXPECT_TRUE(executed_immediately);
 }

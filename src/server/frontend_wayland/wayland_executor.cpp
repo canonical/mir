@@ -25,12 +25,27 @@
 #include <boost/throw_exception.hpp>
 
 #include <atomic>
+#include <cstdint>
 #include <deque>
 #include <functional>
 #include <mutex>
 #include <system_error>
 
 namespace mf = mir::frontend;
+
+namespace
+{
+/*
+ * A std::thread::id can be reused once its thread has exited, so a new thread could be
+ * mistaken for the one that used to run the event loop. These identifiers are never reused.
+ */
+auto this_thread_id() -> uint32_t
+{
+    static std::atomic<uint32_t> next_id{1};
+    thread_local uint32_t const id{next_id++};
+    return id;
+}
+}
 
 /*
  * Theory of execution:
@@ -58,23 +73,18 @@ public:
     explicit State(wl_event_loop* loop)
         : loop{loop}
     {
-        enqueue(
-            []()
-            {
-                on_wayland_thread = true;
-            });
     }
 
     void enqueue(std::function<void()>&& work)
     {
-        if (on_wayland_thread)
-        {
-            work();
-            return;
-        }
-
         if (state == ExecutionState::Running)
         {
+            if (wayland_thread == this_thread_id())
+            {
+                work();
+                return;
+            }
+
             std::lock_guard lock{mutex};
             if (state == ExecutionState::Running)
             {
@@ -91,7 +101,6 @@ public:
         if (state == ExecutionState::Running)
         {
             workqueue.emplace_front(std::move(terminator));
-            on_wayland_thread = false;
             state = ExecutionState::TerminationRequested;
         }
     }
@@ -125,7 +134,6 @@ public:
             lock.lock();
         }
 
-        on_wayland_thread = false;
         state = ExecutionState::Stopped;
         workqueue.clear();
 
@@ -134,7 +142,8 @@ public:
 
     static int on_notify(int fd, uint32_t, void* data);
 private:
-    static thread_local bool on_wayland_thread;
+    /// The thread on_notify() last ran on, or 0 if it hasn't run yet
+    std::atomic<uint32_t> wayland_thread{0};
     std::mutex mutex;
     /*
      * `state` is atomic because it is used in a double-checked locking pattern in `enqueue()`.
@@ -147,8 +156,6 @@ private:
     wl_event_loop* const loop;
     std::deque<std::function<void()>> workqueue;
 };
-
-thread_local bool mf::WaylandExecutor::State::on_wayland_thread{false};
 
 namespace
 {
@@ -232,6 +239,8 @@ int mf::WaylandExecutor::State::on_notify(int fd, uint32_t, void* data)
 {
     auto state = static_cast<State*>(data);
 
+    state->wayland_thread = this_thread_id();
+
     eventfd_t unused;
     if (auto err = eventfd_read(fd, &unused))
     {
@@ -289,7 +298,7 @@ mf::WaylandExecutor::WaylandExecutor(wl_event_loop* loop)
     }
     EventLoopDestroyedHandler::setup_destruction_handler_for_loop(loop, source, state);
 
-    // Messy, but although the State ctor queues work it can't "notify" the event loop work is pending
+    // Wake the event loop so that State::on_notify() records the thread it is running on
     if (auto err = eventfd_write(notify_fd, 1))
     {
         BOOST_THROW_EXCEPTION(
