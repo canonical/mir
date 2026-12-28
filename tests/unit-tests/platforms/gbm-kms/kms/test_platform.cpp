@@ -19,6 +19,7 @@
 #include "src/platforms/gbm-kms/server/kms/quirks.h"
 #include "src/server/report/null_report_factory.h"
 #include <mir/shared_library.h>
+#include <mir/test/popen.h>
 #include <mir/options/program_option.h>
 
 #include <mir/test/doubles/mock_buffer.h>
@@ -314,4 +315,21 @@ TEST_F(MesaGraphicsPlatform, display_probe_does_not_touch_quirked_device)
 
     auto probe = platform_lib.load_function<mg::PlatformProbe>(display_platform_probe_symbol);
     probe(stub_vt, udev, *options_with_quirk);
+}
+
+TEST(MesaGraphicsPlatformModule, does_not_hard_depend_on_gbm_bo_create_with_modifiers2)
+{
+    using namespace testing;
+
+    // gbm_bo_create_with_modifiers2 is an optional optimisation: some GBM implementations
+    // do not provide it, so the module must resolve it at runtime instead of linking to it.
+    mir::test::Popen nm{"nm -D --undefined-only " + mtf::server_platform("graphics-gbm-kms")};
+    std::string line;
+    std::string undefined_symbols;
+    while (nm.get_line(line))
+    {
+        undefined_symbols += line + "\n";
+    }
+
+    EXPECT_THAT(undefined_symbols, Not(HasSubstr("gbm_bo_create_with_modifiers2"))) << undefined_symbols;
 }
