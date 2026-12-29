@@ -37,6 +37,7 @@
 #include "surfaceless_egl_context.h"
 #include <boost/throw_exception.hpp>
 #include <drm.h>
+#include <dlfcn.h>
 #include <drm_fourcc.h>
 #include <gbm.h>
 #include <system_error>
@@ -272,30 +273,46 @@ private:
     mir::geometry::Size size_;
 };
 
+using gbm_bo_create_with_modifiers2_fn = struct gbm_bo* (*)(
+    struct gbm_device*, uint32_t, uint32_t, uint32_t, uint64_t const*, unsigned int, uint32_t);
+
+auto gbm_bo_create_with_modifiers2_if_available() -> gbm_bo_create_with_modifiers2_fn
+{
+    // Optional: some GBM implementations don't provide this symbol at all
+    static auto const fn = reinterpret_cast<gbm_bo_create_with_modifiers2_fn>(
+        dlsym(RTLD_DEFAULT, "gbm_bo_create_with_modifiers2"));
+    return fn;
+}
+
 auto gbm_bo_with_modifiers_or_linear(
     gbm_device* gbm,
     mg::DRMFormat format,
     std::span<uint64_t const> modifiers,
     mir::geometry::Size size) -> std::unique_ptr<struct gbm_bo, decltype(&gbm_bo_destroy)>
 {
-    errno = 0;
-    auto gbm_bo = gbm_bo_create_with_modifiers2(
-        gbm,
-        size.width.as_uint32_t(), size.height.as_uint32_t(),
-        format,
-        modifiers.data(), modifiers.size(),
-        GBM_BO_USE_RENDERING);
-    if (!gbm_bo && errno != ENOSYS)
+    struct gbm_bo* gbm_bo = nullptr;
+    if (auto const create_with_modifiers2 = gbm_bo_create_with_modifiers2_if_available())
     {
-        BOOST_THROW_EXCEPTION((
-            std::system_error{
-                errno,
-                std::system_category(),
-                "Failed to allocate GBM bo"}));
+        errno = 0;
+        gbm_bo = create_with_modifiers2(
+            gbm,
+            size.width.as_uint32_t(), size.height.as_uint32_t(),
+            format,
+            modifiers.data(), modifiers.size(),
+            GBM_BO_USE_RENDERING);
+        if (!gbm_bo && errno != ENOSYS)
+        {
+            BOOST_THROW_EXCEPTION((
+                std::system_error{
+                    errno,
+                    std::system_category(),
+                    "Failed to allocate GBM bo"}));
+        }
     }
-    else if (!gbm_bo)
+    if (!gbm_bo)
     {
-        // We get ENOSYS if the GBM implementation can't handle modifiers
+        // Either gbm_bo_create_with_modifiers2 is unavailable, or it returned ENOSYS
+        // because the GBM implementation can't handle modifiers
         if (std::find(modifiers.begin(), modifiers.end(), DRM_FORMAT_MOD_LINEAR) == modifiers.end())
         {
             // Shouldn't happen, but if LINEAR isn't one of the requested modifiers we can't allocate something compatible
