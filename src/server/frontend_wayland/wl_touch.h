@@ -42,6 +42,7 @@ class Client;
 namespace frontend
 {
 class WlSurface;
+class WlDataDevice;
 
 class WlTouch : public wayland::Touch
 {
@@ -53,6 +54,9 @@ public:
     /// Convert the Mir event into Wayland events and send them to the client. root_surface is the one that received
     /// the Mir event, but the final Wayland event may be sent to a subsurface.
     void event(std::shared_ptr<MirTouchEvent const> const& event, WlSurface& root_surface);
+
+    void start_dispatch_to_data_device(WlDataDevice* wl_data_device);
+    void stop_dispatch_to_data_device();
 
 private:
     struct TouchedSurface
@@ -66,6 +70,7 @@ private:
     /// Maps touch IDs to the surfaces the touch is on
     std::unordered_map<int32_t, TouchedSurface> touch_id_to_surface;
     bool needs_frame{false};
+    wayland::Weak<WlDataDevice> wl_data_device;
 
     void down(
         uint32_t serial,

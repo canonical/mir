@@ -17,6 +17,7 @@
 #include "wl_touch.h"
 
 #include "wayland_utils.h"
+#include "wl_data_device.h"
 #include "wl_surface.h"
 #include "wl_seat.h"
 
@@ -48,9 +49,41 @@ mf::WlTouch::~WlTouch()
     }
 }
 
+void mf::WlTouch::start_dispatch_to_data_device(WlDataDevice* wl_data_device)
+{
+    this->wl_data_device = wayland::Weak<WlDataDevice>{wl_data_device};
+}
+
+void mf::WlTouch::stop_dispatch_to_data_device()
+{
+    wl_data_device = wayland::Weak<WlDataDevice>{};
+}
+
 void mf::WlTouch::event(std::shared_ptr<MirTouchEvent const> const& event, WlSurface& root_surface)
 {
     std::chrono::milliseconds timestamp{mir_input_event_get_wayland_timestamp(mir_touch_event_input_event(event.get()))};
+
+    if (wl_data_device)
+    {
+        wl_data_device.value().touch_event(event, root_surface);
+
+        // The drag consumed the touch stream. Still finish the original touch
+        // sequence on wl_touch so the client can release its touch point.
+        for (auto i = 0u; i < mir_touch_event_point_count(event.get()); ++i)
+        {
+            if (mir_touch_event_action(event.get(), i) == mir_touch_action_up)
+            {
+                auto const touch_id = mir_touch_event_id(event.get(), i);
+                if (touch_id_to_surface.contains(touch_id))
+                {
+                    auto const serial = client->next_serial(event);
+                    up(serial, timestamp, touch_id);
+                }
+            }
+        }
+        maybe_frame();
+        return;
+    }
 
     for (auto i = 0u; i < mir_touch_event_point_count(event.get()); ++i)
     {
