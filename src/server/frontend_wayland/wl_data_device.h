@@ -23,6 +23,8 @@
 
 #include <mir/events/event.h>
 
+struct MirTouchEvent;
+
 namespace mir
 {
 class Executor;
@@ -61,6 +63,7 @@ public:
     /// @}
 
     void event(std::shared_ptr<MirPointerEvent const> const& event, WlSurface& root_surface);
+    void touch_event(std::shared_ptr<MirTouchEvent const> const& event, WlSurface& root_surface);
 
 private:
     class ClipboardObserver;
@@ -87,7 +90,7 @@ private:
     void drag_n_drop_source_set(std::shared_ptr<scene::DataExchangeSource> const& source);
     void drag_n_drop_source_cleared();
 
-    void validate_pointer_event(std::optional<std::shared_ptr<MirEvent const>> drag_event) const;
+    void validate_drag_event(std::optional<std::shared_ptr<MirEvent const>> drag_event) const;
     void make_new_dnd_offer_if_possible(std::shared_ptr<mir::scene::DataExchangeSource> const& source);
 
     void end_of_dnd_gesture();

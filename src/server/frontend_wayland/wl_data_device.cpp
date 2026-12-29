@@ -18,8 +18,11 @@
 #include "wl_data_device_manager.h"
 #include "wl_data_source.h"
 #include "wl_surface.h"
+#include "wl_touch.h"
 
 #include <mir/events/pointer_event.h>
+#include <mir/events/touch_event.h>
+#include <mir_toolkit/events/input/touch_event.h>
 #include <mir/executor.h>
 #include <mir/frontend/drag_icon_controller.h>
 #include <mir/frontend/pointer_input_dispatcher.h>
@@ -235,14 +238,27 @@ void mf::WlDataDevice::start_drag(
         throw mw::ProtocolError{resource, Error::role, "The client must have an active implicit grab"};
     }
 
-    validate_pointer_event(client->event_for(serial));
+    auto const drag_event = client->event_for(serial);
+    validate_drag_event(drag_event);
+    auto const input_ev = mir_event_get_input_event(drag_event.value().get());
+    auto const is_touch = mir_input_event_get_type(input_ev) == mir_input_event_type_touch;
 
-    pointer_input_dispatcher->disable_dispatch_to_gesture_owner(end_of_gesture_callback);
+    if (is_touch)
+    {
+        seat.for_each_listener(client, [this](WlTouch* touch)
+            {
+                touch->start_dispatch_to_data_device(this);
+            });
+    }
+    else
+    {
+        pointer_input_dispatcher->disable_dispatch_to_gesture_owner(end_of_gesture_callback);
 
-    seat.for_each_listener(client, [this](PointerEventDispatcher* pointer)
-        {
-            pointer->start_dispatch_to_data_device(this);
-        });
+        seat.for_each_listener(client, [this](PointerEventDispatcher* pointer)
+            {
+                pointer->start_dispatch_to_data_device(this);
+            });
+    }
 
     if (icon)
     {
@@ -265,7 +281,7 @@ void mf::WlDataDevice::start_drag(
     }
 }
 
-void mf::WlDataDevice::validate_pointer_event(std::optional<std::shared_ptr<MirEvent const>> drag_event) const
+void mf::WlDataDevice::validate_drag_event(std::optional<std::shared_ptr<MirEvent const>> drag_event) const
 {
     if (!drag_event || !drag_event.value() || mir_event_get_type(drag_event.value().get()) != mir_event_type_input)
     {
@@ -273,9 +289,10 @@ void mf::WlDataDevice::validate_pointer_event(std::optional<std::shared_ptr<MirE
     }
 
     auto const input_ev = mir_event_get_input_event(drag_event.value().get());
-    if (mir_input_event_get_type(input_ev) != mir_input_event_type_pointer)
+    auto const type = mir_input_event_get_type(input_ev);
+    if (type != mir_input_event_type_pointer && type != mir_input_event_type_touch)
     {
-        throw mw::ProtocolError{this->resource, Error::role, "Serial does not correspond to a pointer event"};
+        throw mw::ProtocolError{this->resource, Error::role, "Serial does not correspond to a pointer or touch event"};
     }
 }
 
@@ -391,6 +408,78 @@ void mf::WlDataDevice::event(std::shared_ptr<MirPointerEvent const> const& event
     }
 }
 
+void mf::WlDataDevice::touch_event(std::shared_ptr<MirTouchEvent const> const& event, WlSurface& root_surface)
+{
+    if (mir_touch_event_point_count(event.get()) == 0)
+    {
+        return;
+    }
+
+    auto const action = mir_touch_event_action(event.get(), 0);
+    auto const timestamp = mir_input_event_get_wayland_timestamp(mir_touch_event_input_event(event.get()));
+
+    if (action == mir_touch_action_up)
+    {
+        send_drop_event();
+        send_leave_event();
+        if (current_offer)
+        {
+            if (!current_offer.value().accepted_mime_type && wl_resource_get_version(resource) >= 3)
+            {
+                current_offer.value().source->cancelled();
+            }
+            else
+            {
+                current_offer.value().source->dnd_drop_performed();
+            }
+        }
+        sent_enter = false;
+        end_of_gesture_callback();
+        end_of_dnd_gesture();
+        return;
+    }
+
+    if (action != mir_touch_action_change && action != mir_touch_action_down)
+    {
+        return;
+    }
+
+    auto const local_position = event->local_position(0);
+    if (!local_position)
+    {
+        log_error("touch event cannot be sent to wl_surface as it lacks a local position");
+        return;
+    }
+
+    auto const root_position = local_position.value();
+    WlSurface* const target_surface = root_surface.subsurface_at(Point{root_position}).value_or(&root_surface);
+    auto const position_on_target = root_position - DisplacementF{target_surface->total_offset()};
+    auto const x = position_on_target.x.as_value();
+    auto const y = position_on_target.y.as_value();
+
+    if (sent_enter)
+    {
+        send_motion_event(timestamp, x, y);
+    }
+    else
+    {
+        if (!current_offer)
+        {
+            make_new_dnd_offer_if_possible(weak_source.lock());
+        }
+        auto const serial = client->next_serial(nullptr);
+        if (current_offer)
+        {
+            send_enter_event(serial, target_surface->resource, x, y, current_offer.value().resource);
+        }
+        else
+        {
+            send_enter_event(serial, target_surface->resource, x, y, std::nullopt);
+        }
+        sent_enter = true;
+    }
+}
+
 void mf::WlDataDevice::drag_n_drop_source_cleared()
 {
     weak_source.reset();
@@ -401,6 +490,10 @@ void mf::WlDataDevice::end_of_dnd_gesture()
     seat.for_each_listener(client, [](PointerEventDispatcher* pointer)
     {
         pointer->stop_dispatch_to_data_device();
+    });
+    seat.for_each_listener(client, [](WlTouch* touch)
+    {
+        touch->stop_dispatch_to_data_device();
     });
 }
 
