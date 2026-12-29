@@ -136,7 +136,6 @@ struct Dimmer : ms::IdleStateObserver
         {
             input_scene->remove_input_visualization(renderable);
             renderable.reset();
-            observer.wake();
         }
 
     }
@@ -173,6 +172,7 @@ struct PowerModeSetter : ms::IdleStateObserver
     void active() override
     {
         controller->set_power_mode(mir_power_mode_on);
+        observer.wake();
     }
 
     void idle() override
