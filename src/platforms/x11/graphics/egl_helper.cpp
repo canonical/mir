@@ -197,12 +197,22 @@ auto mgxh::EGLHelper::framebuffer_for_window(
         EGL_RED_SIZE, 8,
         EGL_GREEN_SIZE, 8,
         EGL_BLUE_SIZE, 8,
-        EGL_ALPHA_SIZE, 8,
         EGL_DEPTH_SIZE, conf.depth_buffer_bits(),
         EGL_STENCIL_SIZE, conf.stencil_buffer_bits(),
         EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT,
         EGL_NONE
     };
+
+    const auto win_attributes = std::unique_ptr<xcb_get_window_attributes_reply_t, decltype(&free)>(
+                                xcb_get_window_attributes_reply(
+                                xcb_conn, 
+                                xcb_get_window_attributes(xcb_conn, win), 
+                                nullptr ),
+                                &free
+    );
+    
+    if(!win_attributes)
+        BOOST_THROW_EXCEPTION((std::runtime_error{"Failed to get X11 window attributes"})); 
 
     eglBindAPI(EGL_OPENGL_ES_API);
 
@@ -212,11 +222,38 @@ auto mgxh::EGLHelper::framebuffer_for_window(
     };
 
     EGLint num_egl_configs{0};
-    if (eglChooseConfig(egl_display, config_attr, &egl_config, 1, &num_egl_configs) == EGL_FALSE ||
-        num_egl_configs != 1)
+    if (eglGetConfigs(egl_display, nullptr, 0, &num_egl_configs) == EGL_FALSE || 
+        num_egl_configs < 1)
     {
-        BOOST_THROW_EXCEPTION(mg::egl_error("Failed to choose ARGB EGL config"));
+        BOOST_THROW_EXCEPTION(mg::egl_error("Failed to fetch EGL config count"));
     }
+
+    std::vector<EGLConfig> egl_configs(num_egl_configs);
+    
+    if (eglChooseConfig(egl_display, config_attr, egl_configs.data(), num_egl_configs, &num_egl_configs) == EGL_FALSE ||
+        num_egl_configs <= 0)
+    {   
+        BOOST_THROW_EXCEPTION(mg::egl_error("Failed to choose EGL config"));
+    }
+
+    egl_configs.resize(num_egl_configs);
+
+    bool config_found{false};
+    for(auto& config : egl_configs)
+    {
+        EGLint native_id{0};
+        eglGetConfigAttrib(egl_display, config, EGL_NATIVE_VISUAL_ID, &native_id);
+
+        if(static_cast<xcb_visualid_t>(native_id) == win_attributes->visual)
+        {
+            egl_config = config;
+            config_found = true;
+            break;
+        }
+    }
+
+    if (!config_found)
+        BOOST_THROW_EXCEPTION(mg::egl_error("Failed to find matching EGL config"));
 
     auto egl_surface = eglCreateWindowSurface(egl_display, egl_config, win, nullptr);
     if(egl_surface == EGL_NO_SURFACE)
