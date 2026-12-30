@@ -287,6 +287,12 @@ void mf::WlSurface::remove_subsurface(WlSubsurface* child)
         }
         children.erase(it);
     }
+
+    // A reorder that has not been committed yet still refers to the child
+    if (pending_surface_order)
+    {
+        pending_surface_order->remove(child);
+    }
 }
 
 bool mf::WlSurface::has_subsurface_with_surface(WlSurface* surface) const
