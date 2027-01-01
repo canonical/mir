@@ -19,7 +19,9 @@
 
 #include <wayland-server-core.h>
 
+#include <cstddef>
 #include <cstdio>
+#include <format>
 
 namespace mw = mir::wayland;
 
@@ -35,11 +37,22 @@ mw::ProtocolError::ProtocolError(
     char message[1024];
 
     va_start(va, fmt);
-    auto const max = sizeof(message) - 1;
-    auto const len = std::vsnprintf(message, max, fmt, va);
+    // Keep std::vsnprintf: this constructor is part of the public C-variadic ABI (printf format).
+    auto const len = std::vsnprintf(message, sizeof(message), fmt, va);
     va_end(va);
 
-    error_message = std::string(std::begin(message), std::begin(message) + len);
+    if (len < 0)
+    {
+        error_message = std::format("formatting error: {}", fmt);
+    }
+    else
+    {
+        error_message = message;
+        if (static_cast<std::size_t>(len) >= sizeof(message))
+        {
+            error_message += " [truncated]";
+        }
+    }
 }
 
 auto mw::ProtocolError::message() const -> char const*

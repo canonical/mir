@@ -22,6 +22,7 @@
 #include <glib.h>
 #include <GLES2/gl2.h>
 #include <mutex>
+#include <print>
 
 #include "spinner_glow.h"
 #include "spinner_logo.h"
@@ -40,7 +41,7 @@ static GLuint load_shader(const char *src, GLenum type)
             GLchar log[1024];
             glGetShaderInfoLog(shader, sizeof log - 1, nullptr, log);
             log[sizeof log - 1] = '\0';
-            printf("load_shader compile failed: %s\n", log);
+            std::println("load_shader compile failed: {}", log);
             glDeleteShader(shader);
             shader = 0;
         }
@@ -106,7 +107,7 @@ GLuint createShaderProgram(const char* vertexShaderSrc, const char* fragmentShad
         GLchar log[1024];
         glGetProgramInfoLog(progId, sizeof log - 1, nullptr, log);
         log[sizeof log - 1] = '\0';
-        printf("Link failed: %s\n", log);
+        std::println("Link failed: {}", log);
         return 0;
     }
 
@@ -349,5 +350,5 @@ try
 }
 catch (std::exception const& x)
 {
-    printf("%s\n", x.what());
+    std::println("{}", x.what());
 }

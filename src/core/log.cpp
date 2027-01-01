@@ -17,6 +17,7 @@
 #include <mir/log.h>
 #include <mir/logging/logger.h>
 #include <chrono>
+#include <cstddef>
 #include <cstdio>
 #include <exception>
 #include <format>
@@ -29,14 +30,21 @@ void logv(logging::Severity sev, char const* component,
           char const* fmt, va_list va)
 {
     char message[1024];
-    int max = sizeof(message) - 1;
-    int len = std::vsnprintf(message, max, fmt, va);
-    if (len > max)
-        len = max;
-    message[len] = '\0';
+    // Keep std::vsnprintf: mir::logv is part of the public C-variadic ABI (va_list + printf format).
+    int const len = std::vsnprintf(message, sizeof(message), fmt, va);
+    if (len < 0)
+    {
+        logging::log(sev, std::format("formatting error: {}", fmt), component);
+        return;
+    }
 
-    // Suboptimal: Constructing a std::string for message/component.
-    logging::log(sev, message, component);
+    std::string formatted{message};
+    if (static_cast<std::size_t>(len) >= sizeof(message))
+    {
+        formatted += " [truncated]";
+    }
+
+    logging::log(sev, formatted, component);
 }
 
 void log(logging::Severity sev, char const* component,
@@ -72,17 +80,14 @@ void log(
         mir::log(
             severity,
             component,
-            "%s: %s",
-            message.c_str(),
-            boost::diagnostic_information(err).c_str());
+            std::format("{}: {}", message, boost::diagnostic_information(err)));
     }
     catch(...)
     {
         mir::log(
             severity,
             component,
-            "%s: unknown exception",
-            message.c_str());
+            std::format("{}: unknown exception", message));
     }
 }
 

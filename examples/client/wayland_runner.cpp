@@ -18,13 +18,17 @@
 
 #include <poll.h>
 #include <csignal>
+#include <cstddef>
 #include <cstdio>
 #include <sys/eventfd.h>
+#include <unistd.h>
 
 #include <boost/throw_exception.hpp>
 
+#include <format>
 #include <list>
 #include <mutex>
+#include <print>
 #include <system_error>
 
 namespace
@@ -46,7 +50,9 @@ int State::shutdown_fd = 0;
 
 extern "C" void signal_shutdown(int signum)
 {
-    printf("Signal %d received. Good night.\n", signum);
+    char buf[64];
+    auto const result = std::format_to_n(buf, sizeof(buf), "Signal {} received. Good night.\n", signum);
+    static_cast<void>(::write(STDOUT_FILENO, buf, static_cast<std::size_t>(result.out - buf)));
     state.quit();
 }
 
@@ -96,7 +102,7 @@ void State::run(wl_display* display)
             switch (wl_display_dispatch_pending(display))
             {
             case -1:
-                std::fprintf(stderr, "Failed to dispatch Wayland events\n");
+                std::println(stderr, "Failed to dispatch Wayland events");
                 abort();
             case 0:
                 break;
@@ -107,7 +113,7 @@ void State::run(wl_display* display)
 
         if (poll(fds, indices, -1) == -1)
         {
-            std::fprintf(stderr, "Failed to poll\n");
+            std::println(stderr, "Failed to poll");
             wl_display_cancel_read(display);
             break;
         }
@@ -116,7 +122,7 @@ void State::run(wl_display* display)
         {
             if (wl_display_read_events(display))
             {
-                std::fprintf(stderr, "Failed to read Wayland events\n");
+                std::println(stderr, "Failed to read Wayland events");
                 abort();
             }
         }
@@ -147,7 +153,7 @@ void State::quit()
 {
     if (eventfd_write(shutdown_fd, 1) == -1)
     {
-        printf("Failed to execute a shutdown");
+        std::print("Failed to execute a shutdown");
         exit(-1);
     }
 }

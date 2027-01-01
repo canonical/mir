@@ -33,6 +33,7 @@
 #include <mutex>
 #include <cerrno>
 #include <cstdarg>
+#include <cstddef>
 #include <cstdio>
 #include <iterator>
 #include <ranges>
@@ -44,15 +45,28 @@ namespace ml = mir::logging;
 
 void ml::Logger::log(char const* component, Severity severity, char const* format, ...)
 {
-    auto const bufsize = 4096;
+    constexpr std::size_t bufsize = 4096;
     va_list va;
     va_start(va, format);
     char message[bufsize];
-    std::vsnprintf(message, bufsize, format, va);
+    // Keep std::vsnprintf: this virtual overload is part of the public C-variadic ABI (printf format).
+    int const len = std::vsnprintf(message, bufsize, format, va);
     va_end(va);
 
+    if (len < 0)
+    {
+        log(severity, std::format("formatting error: {}", format), std::string{component});
+        return;
+    }
+
     // Inefficient, but maintains API: Constructing a std::string for message/component.
-    log(severity, std::string{message}, std::string{component});
+    std::string formatted{message};
+    if (static_cast<std::size_t>(len) >= bufsize)
+    {
+        formatted += " [truncated]";
+    }
+
+    log(severity, formatted, std::string{component});
 }
 
 void ml::Logger::log(Severity severity, Tags tags, std::string_view message)

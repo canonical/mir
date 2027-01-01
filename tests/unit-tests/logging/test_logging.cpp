@@ -217,3 +217,70 @@ TEST_F(TestLog, can_set_severity_by_full_path_when_tag_name_is_the_same)
 
     EXPECT_TRUE(ml::logging_enabled_for(bypass_b, severity));
 }
+
+TEST_F(TestLog, logv_marks_truncated_messages)
+{
+    auto const severity = ml::Severity::warning;
+    std::string const component{"test"};
+    std::string const long_message(1500, 'a');
+    std::string const short_message{"short message"};
+
+    ::testing::InSequence seq;
+    EXPECT_CALL(*logger, log(severity, testing::StrEq(std::string(1023, 'a') + " [truncated]"), component));
+    EXPECT_CALL(*logger, log(severity, short_message, component));
+
+    mir::log(severity, component.c_str(), "%s", long_message.c_str());
+    mir::log(severity, component.c_str(), "%s", short_message.c_str());
+}
+
+TEST_F(TestLog, logv_handles_formatting_error)
+{
+    auto const severity = ml::Severity::warning;
+    std::string const component{"test"};
+    wchar_t const invalid_wide[] = {static_cast<wchar_t>(0x110000), 0};
+
+    EXPECT_CALL(*logger, log(severity, testing::StrEq("formatting error: %ls"), component));
+
+    mir::log(severity, component.c_str(), "%ls", invalid_wide);
+}
+
+TEST_F(TestLog, logger_log_marks_truncated_messages)
+{
+    auto const severity = ml::Severity::warning;
+    std::string const component{"test"};
+    std::string const long_message(4500, 'b');
+    std::string const short_message{"short message"};
+
+    ::testing::InSequence seq;
+    EXPECT_CALL(*logger, log(severity, testing::StrEq(std::string(4095, 'b') + " [truncated]"), component));
+    EXPECT_CALL(*logger, log(severity, short_message, component));
+
+    static_cast<ml::Logger&>(*logger).log(component.c_str(), severity, "%s", long_message.c_str());
+    static_cast<ml::Logger&>(*logger).log(component.c_str(), severity, "%s", short_message.c_str());
+}
+
+TEST_F(TestLog, logger_log_handles_formatting_error)
+{
+    auto const severity = ml::Severity::warning;
+    std::string const component{"test"};
+    wchar_t const invalid_wide[] = {static_cast<wchar_t>(0x110000), 0};
+
+    EXPECT_CALL(*logger, log(severity, testing::StrEq("formatting error: %ls"), component));
+
+    static_cast<ml::Logger&>(*logger).log(component.c_str(), severity, "%ls", invalid_wide);
+}
+
+TEST_F(TestLog, log_formats_std_exception_and_unknown_exception)
+{
+    auto const severity = ml::Severity::error;
+    std::string const component{"test"};
+
+    ::testing::InSequence seq;
+    EXPECT_CALL(
+        *logger,
+        log(severity, testing::AllOf(testing::StartsWith("context: "), testing::HasSubstr("boom")), component));
+    EXPECT_CALL(*logger, log(severity, "context: unknown exception", component));
+
+    mir::log(severity, component.c_str(), std::make_exception_ptr(std::runtime_error{"boom"}), "context");
+    mir::log(severity, component.c_str(), std::make_exception_ptr(42), "context");
+}
