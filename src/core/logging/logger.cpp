@@ -14,12 +14,15 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include "../format_va.h"
 #include <mir/logging/logger.h>
 
 #include <mir/synchronised.h>
 #include <mir/logging/dumb_console_logger.h>
+#include "../format_va.h"
 #include <mir/logging/logger.h>
 #include <boost/throw_exception.hpp>
+#include "../format_va.h"
 #include <mir/logging/logger.h>
 
 #include <mir/logging/tag.h>
@@ -33,8 +36,6 @@
 #include <mutex>
 #include <cerrno>
 #include <cstdarg>
-#include <cstddef>
-#include <cstdio>
 #include <iterator>
 #include <ranges>
 #include <stdexcept>
@@ -45,26 +46,11 @@ namespace ml = mir::logging;
 
 void ml::Logger::log(char const* component, Severity severity, char const* format, ...)
 {
-    constexpr std::size_t bufsize = 4096;
     va_list va;
     va_start(va, format);
-    char message[bufsize];
-    // Keep std::vsnprintf: this virtual overload is part of the public C-variadic ABI (printf format).
-    int const len = std::vsnprintf(message, bufsize, format, va);
-    va_end(va);
-
-    if (len < 0)
-    {
-        log(severity, std::format("formatting error: {}", format), std::string{component});
-        return;
-    }
-
     // Inefficient, but maintains API: Constructing a std::string for message/component.
-    std::string formatted{message};
-    if (static_cast<std::size_t>(len) >= bufsize)
-    {
-        formatted += " [truncated]";
-    }
+    auto const formatted = mir::detail::format_va<4096>(format, va);
+    va_end(va);
 
     log(severity, formatted, std::string{component});
 }

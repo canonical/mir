@@ -14,11 +14,10 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include "format_va.h"
 #include <mir/log.h>
 #include <mir/logging/logger.h>
 #include <chrono>
-#include <cstddef>
-#include <cstdio>
 #include <exception>
 #include <format>
 
@@ -29,22 +28,7 @@ namespace mir {
 void logv(logging::Severity sev, char const* component,
           char const* fmt, va_list va)
 {
-    char message[1024];
-    // Keep std::vsnprintf: mir::logv is part of the public C-variadic ABI (va_list + printf format).
-    int const len = std::vsnprintf(message, sizeof(message), fmt, va);
-    if (len < 0)
-    {
-        logging::log(sev, std::format("formatting error: {}", fmt), component);
-        return;
-    }
-
-    std::string formatted{message};
-    if (static_cast<std::size_t>(len) >= sizeof(message))
-    {
-        formatted += " [truncated]";
-    }
-
-    logging::log(sev, formatted, component);
+    logging::log(sev, detail::format_va<1024>(fmt, va), component);
 }
 
 void log(logging::Severity sev, char const* component,

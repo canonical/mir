@@ -18,14 +18,11 @@
 
 #include <poll.h>
 #include <csignal>
-#include <cstddef>
 #include <cstdio>
 #include <sys/eventfd.h>
-#include <unistd.h>
 
 #include <boost/throw_exception.hpp>
 
-#include <format>
 #include <list>
 #include <mutex>
 #include <print>
@@ -47,12 +44,11 @@ struct State
 
 State state;
 int State::shutdown_fd = 0;
+volatile std::sig_atomic_t received_signal = 0;
 
 extern "C" void signal_shutdown(int signum)
 {
-    char buf[64];
-    auto const result = std::format_to_n(buf, sizeof(buf), "Signal {} received. Good night.\n", signum);
-    static_cast<void>(::write(STDOUT_FILENO, buf, static_cast<std::size_t>(result.out - buf)));
+    received_signal = signum;
     state.quit();
 }
 
@@ -132,6 +128,11 @@ void State::run(wl_display* display)
         }
 
         action_queue.dispatch(fds[actions].revents);
+    }
+
+    if (auto const signum = received_signal; signum != 0)
+    {
+        std::println("Signal {} received. Good night.", signum);
     }
 }
 

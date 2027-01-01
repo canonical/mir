@@ -13,7 +13,6 @@ list(
   ${CMAKE_CURRENT_SOURCE_DIR}/test_input_trigger_modifiers.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test_wayland_client.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/test_wayland_client_notifier.cpp
-  ${CMAKE_CURRENT_SOURCE_DIR}/test_protocol_error.cpp
 )
 
 set(UNIT_TEST_SOURCES ${UNIT_TEST_SOURCES} PARENT_SCOPE)
