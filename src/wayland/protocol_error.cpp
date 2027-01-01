@@ -19,7 +19,11 @@
 
 #include <wayland-server-core.h>
 
+#include <cstddef>
 #include <cstdio>
+#include <cstring>
+#include <format>
+#include <string_view>
 
 namespace mw = mir::wayland;
 
@@ -31,15 +35,30 @@ mw::ProtocolError::ProtocolError(
         source{source},
         error_code{code}
 {
+    constexpr std::size_t bufsize = 1024;
+    constexpr std::string_view truncated_suffix{" [truncated]"};
     va_list va;
-    char message[1024];
+    char message[bufsize + truncated_suffix.size()];
 
     va_start(va, fmt);
-    auto const max = sizeof(message) - 1;
-    auto const len = std::vsnprintf(message, max, fmt, va);
+    // Keep std::vsnprintf: this constructor is part of the public C-variadic ABI (printf format).
+    auto const len = std::vsnprintf(message, bufsize, fmt, va);
     va_end(va);
 
-    error_message = std::string(std::begin(message), std::begin(message) + len);
+    if (len < 0)
+    {
+        error_message = std::format("formatting error: {}", fmt);
+    }
+    else if (static_cast<std::size_t>(len) >= bufsize)
+    {
+        constexpr auto payload_len = bufsize - 1;
+        std::memcpy(message + payload_len, truncated_suffix.data(), truncated_suffix.size());
+        error_message.assign(message, payload_len + truncated_suffix.size());
+    }
+    else
+    {
+        error_message.assign(message, static_cast<std::size_t>(len));
+    }
 }
 
 auto mw::ProtocolError::message() const -> char const*

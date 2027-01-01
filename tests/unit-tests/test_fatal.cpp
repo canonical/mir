@@ -48,3 +48,10 @@ TEST(FatalErrorDeathTest, mir_fatal_error_formats_message_and_source_location)
                     KilledBySignal(SIGABRT),
                     "Mary had 1 little lamb .*test_fatal.cpp:[0-9]+ in .*mir_fatal_error_formats_message_and_source_location");
 }
+
+TEST(FatalErrorDeathTest, mir_fatal_error_marks_truncated_long_message)
+{
+    MIR_EXPECT_EXIT(MIR_FATAL_ERROR("{}", std::string(5000, 'x')),
+                    KilledBySignal(SIGABRT),
+                    " \\[truncated\\] \\(.*test_fatal.cpp:[0-9]+ in .*mir_fatal_error_marks_truncated_long_message.*\\)");
+}

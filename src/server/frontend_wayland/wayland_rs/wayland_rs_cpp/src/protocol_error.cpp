@@ -24,6 +24,8 @@ namespace
 {
 auto format_message(char const* fmt, va_list args) -> std::string
 {
+    // Keep std::vsnprintf: ProtocolError takes C-variadic printf-style arguments (va_list);
+    // dynamically sized so output is not truncated.
     va_list args_copy;
     va_copy(args_copy, args);
     auto const len = std::vsnprintf(nullptr, 0, fmt, args_copy);

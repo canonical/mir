@@ -15,17 +15,14 @@
  */
 
 #include <mir/logging/logger.h>
-
 #include <mir/synchronised.h>
 #include <mir/logging/dumb_console_logger.h>
-#include <mir/logging/logger.h>
-#include <boost/throw_exception.hpp>
-#include <mir/logging/logger.h>
-
 #include <mir/logging/tag.h>
-#include <mir/synchronised.h>
-#include <mir/logging/dumb_console_logger.h>
 #include <mir/fatal.h>
+
+#include <mir/detail/format_va.h>
+
+#include <boost/throw_exception.hpp>
 
 #include <iostream>
 #include <chrono>
@@ -33,7 +30,6 @@
 #include <mutex>
 #include <cerrno>
 #include <cstdarg>
-#include <cstdio>
 #include <iterator>
 #include <ranges>
 #include <stdexcept>
@@ -44,15 +40,13 @@ namespace ml = mir::logging;
 
 void ml::Logger::log(char const* component, Severity severity, char const* format, ...)
 {
-    auto const bufsize = 4096;
     va_list va;
     va_start(va, format);
-    char message[bufsize];
-    std::vsnprintf(message, bufsize, format, va);
+    // Inefficient, but maintains API: Constructing a std::string for message/component.
+    auto const formatted = mir::detail::format_va<4096>(format, va);
     va_end(va);
 
-    // Inefficient, but maintains API: Constructing a std::string for message/component.
-    log(severity, std::string{message}, std::string{component});
+    log(severity, formatted, std::string{component});
 }
 
 void ml::Logger::log(Severity severity, Tags tags, std::string_view message)

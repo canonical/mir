@@ -27,12 +27,16 @@
 #include <linux/input-event-codes.h>
 
 #include <charconv>
+#include <cstdio>
+#include <format>
 #include <list>
 #include <map>
 #include <memory>
+#include <print>
 #include <cstdlib>
 #include <cstring>
 #include <string_view>
+#include <utility>
 
 using namespace std::literals;
 namespace wayland_runner = mir::client::wayland_runner;
@@ -80,7 +84,7 @@ void parse_options(int argc, char* argv[])
                 }
                 else
                 {
-                    printf("Could not parse option %s with arg %s\n", long_options[option_index].name, optarg);
+                    std::println("Could not parse option {} with arg {}", long_options[option_index].name, optarg);
                 }
             }
             else if (option_main_height == long_options[option_index].name)
@@ -93,15 +97,15 @@ void parse_options(int argc, char* argv[])
                 }
                 else
                 {
-                    printf("Could not parse option %s with arg %s\n", long_options[option_index].name, optarg);
+                    std::println("Could not parse option {} with arg {}", long_options[option_index].name, optarg);
                 }
             }
             else
             {
-                printf("option %s", long_options[option_index].name);
+                std::print("option {}", long_options[option_index].name);
                 if (optarg)
-                    printf(" with arg %s", optarg);
-                printf("\n");
+                    std::print(" with arg {}", optarg);
+                std::println();
             }
             break;
 
@@ -113,17 +117,13 @@ void parse_options(int argc, char* argv[])
     }
 }
 
-[[gnu::format (printf, 1, 2)]]
-inline void trace(char const* fmt, ...)
+template<typename... Args>
+inline void trace(std::format_string<Args...> fmt, Args&&... args)
 {
     if (tracing)
     {
-        va_list va;
-        va_start(va, fmt);
-        vprintf(fmt, va);
-        va_end(va);
-        putc('\n', stdout);
-        fflush(stdout);
+        std::println(fmt, std::forward<Args>(args)...);
+        std::fflush(stdout);
     }
 }
 
@@ -524,8 +524,8 @@ void globals::init()
     }
     else
     {
-        printf("Bound mir_shell_v1 version %u (this client supports up to version %i)\n",
-               mir_shell_version, mir_shell_v1_interface.version);
+        std::println("Bound mir_shell_v1 version {} (this client supports up to version {})",
+                     mir_shell_version, mir_shell_v1_interface.version);
     }
 
     if (fail) abort();
@@ -696,7 +696,7 @@ void toplevel::handle_xdg_toplevel_configure(
     int32_t height_,
     wl_array* array)
 {
-    trace("Received toplevel_configure: width %i, height %i", width_, height_);
+    trace("Received toplevel_configure: width {}, height {}", width_, height_);
 
     bool is_activated = false;
     xdg_toplevel_state* state;
@@ -1018,12 +1018,12 @@ void report_unsupported(char const* archetype, int since_version)
 {
     if (globals::mir_shell)
     {
-        printf("WARNING: %s needs mir_shell_v1 version %i, but the compositor supports version %u\n",
-               archetype, since_version, globals::mir_shell_version);
+        std::println("WARNING: {} needs mir_shell_v1 version {}, but the compositor supports version {}",
+                     archetype, since_version, globals::mir_shell_version);
     }
     else
     {
-        printf("WARNING: %s needs mir_shell_v1, which the compositor doesn't support\n", archetype);
+        std::println("WARNING: {} needs mir_shell_v1, which the compositor doesn't support", archetype);
     }
 }
 
@@ -1207,7 +1207,7 @@ void input_listener::handle_mouse_enter(
     mouse_focus = globals::my_windows.window_for(surface);
 
     (void)serial;
-    trace("Received handle_mouse_enter event: (%f, %f)",
+    trace("Received handle_mouse_enter event: ({:f}, {:f})",
           wl_fixed_to_double(surface_x),
           wl_fixed_to_double(surface_y));
 }
@@ -1230,7 +1230,7 @@ void input_listener::handle_mouse_motion(
     wl_fixed_t surface_x,
     wl_fixed_t surface_y)
 {
-    trace("Received motion event: (%f, %f) @ %i",
+    trace("Received motion event: ({:f}, {:f}) @ {}",
           wl_fixed_to_double(surface_x),
           wl_fixed_to_double(surface_y),
           time);
@@ -1245,7 +1245,7 @@ void input_listener::handle_mouse_button(
 {
     (void)serial;
 
-    trace("Received button event: Button %i, state %i @ %i",
+    trace("Received button event: Button {}, state {} @ {}",
           button,
           state,
           time);
@@ -1262,7 +1262,7 @@ void input_listener::handle_mouse_axis(
     uint32_t axis,
     wl_fixed_t value)
 {
-    trace("Received axis event: axis %i, value %f @ %i",
+    trace("Received axis event: axis {}, value {:f} @ {}",
           axis,
           wl_fixed_to_double(value),
           time);
@@ -1271,7 +1271,7 @@ void input_listener::handle_mouse_axis(
 
 void input_listener::handle_keyboard_keymap(wl_keyboard*, uint32_t format, int32_t /*fd*/, uint32_t size)
 {
-    trace("Received keyboard_keymap: format %i, size %i", format, size);
+    trace("Received keyboard_keymap: format {}, size {}", format, size);
 }
 
 void input_listener::handle_keyboard_enter(wl_keyboard*, uint32_t, wl_surface* surface, wl_array*)
@@ -1291,7 +1291,7 @@ void input_listener::handle_keyboard_leave(wl_keyboard*, uint32_t, wl_surface* s
 
 void input_listener::handle_keyboard_repeat_info(wl_keyboard*, int32_t rate, int32_t delay)
 {
-    trace("Received keyboard_modifiers: rate %i, delay %i", rate, delay);
+    trace("Received keyboard_modifiers: rate {}, delay {}", rate, delay);
 }
 
 input_listener::input_listener() :
@@ -1305,7 +1305,7 @@ input_listener::input_listener() :
 void
 input_listener::handle_keyboard_key(wl_keyboard* keyboard, uint32_t serial, uint32_t time, uint32_t key, uint32_t state)
 {
-    trace("Received keyboard_key: key %i, state %i", key, state);
+    trace("Received keyboard_key: key {}, state {}", key, state);
     if (globals::my_windows.is_registered(keyboard_focus))
     {
         keyboard_focus->handle_keyboard_key(keyboard, serial, time, key, state);
@@ -1316,7 +1316,7 @@ void input_listener::handle_keyboard_modifiers(
     wl_keyboard* keyboard, uint32_t serial, uint32_t mods_depressed, uint32_t mods_latched, uint32_t mods_locked,
     uint32_t group)
 {
-    trace("Received keyboard_modifiers: depressed %i, latched %i, locked %i, group %i", mods_depressed, mods_latched, mods_locked, group);
+    trace("Received keyboard_modifiers: depressed {}, latched {}, locked {}, group {}", mods_depressed, mods_latched, mods_locked, group);
     if (globals::my_windows.is_registered(keyboard_focus))
     {
         keyboard_focus->handle_keyboard_modifiers(keyboard, serial, mods_depressed, mods_latched, mods_locked, group);

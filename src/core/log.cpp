@@ -16,27 +16,21 @@
 
 #include <mir/log.h>
 #include <mir/logging/logger.h>
-#include <chrono>
-#include <cstdio>
-#include <exception>
-#include <format>
+
+#include <mir/detail/format_va.h>
 
 #include <boost/exception/diagnostic_information.hpp>
+
+#include <chrono>
+#include <exception>
+#include <format>
 
 namespace mir {
 
 void logv(logging::Severity sev, char const* component,
           char const* fmt, va_list va)
 {
-    char message[1024];
-    int max = sizeof(message) - 1;
-    int len = std::vsnprintf(message, max, fmt, va);
-    if (len > max)
-        len = max;
-    message[len] = '\0';
-
-    // Suboptimal: Constructing a std::string for message/component.
-    logging::log(sev, message, component);
+    logging::log(sev, detail::format_va<1024>(fmt, va), component);
 }
 
 void log(logging::Severity sev, char const* component,
@@ -72,17 +66,14 @@ void log(
         mir::log(
             severity,
             component,
-            "%s: %s",
-            message.c_str(),
-            boost::diagnostic_information(err).c_str());
+            std::format("{}: {}", message, boost::diagnostic_information(err)));
     }
     catch(...)
     {
         mir::log(
             severity,
             component,
-            "%s: unknown exception",
-            message.c_str());
+            std::format("{}: unknown exception", message));
     }
 }
 

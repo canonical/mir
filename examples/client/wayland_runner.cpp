@@ -25,6 +25,7 @@
 
 #include <list>
 #include <mutex>
+#include <print>
 #include <system_error>
 
 namespace
@@ -43,10 +44,11 @@ struct State
 
 State state;
 int State::shutdown_fd = 0;
+volatile std::sig_atomic_t received_signal = 0;
 
 extern "C" void signal_shutdown(int signum)
 {
-    printf("Signal %d received. Good night.\n", signum);
+    received_signal = signum;
     state.quit();
 }
 
@@ -96,7 +98,7 @@ void State::run(wl_display* display)
             switch (wl_display_dispatch_pending(display))
             {
             case -1:
-                std::fprintf(stderr, "Failed to dispatch Wayland events\n");
+                std::println(stderr, "Failed to dispatch Wayland events");
                 abort();
             case 0:
                 break;
@@ -107,7 +109,7 @@ void State::run(wl_display* display)
 
         if (poll(fds, indices, -1) == -1)
         {
-            std::fprintf(stderr, "Failed to poll\n");
+            std::println(stderr, "Failed to poll");
             wl_display_cancel_read(display);
             break;
         }
@@ -116,7 +118,7 @@ void State::run(wl_display* display)
         {
             if (wl_display_read_events(display))
             {
-                std::fprintf(stderr, "Failed to read Wayland events\n");
+                std::println(stderr, "Failed to read Wayland events");
                 abort();
             }
         }
@@ -126,6 +128,11 @@ void State::run(wl_display* display)
         }
 
         action_queue.dispatch(fds[actions].revents);
+    }
+
+    if (auto const signum = received_signal; signum != 0)
+    {
+        std::println("Signal {} received. Good night.", signum);
     }
 }
 
@@ -147,7 +154,7 @@ void State::quit()
 {
     if (eventfd_write(shutdown_fd, 1) == -1)
     {
-        printf("Failed to execute a shutdown");
+        std::print("Failed to execute a shutdown");
         exit(-1);
     }
 }
