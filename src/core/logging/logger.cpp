@@ -14,21 +14,15 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 
-#include "../format_va.h"
 #include <mir/logging/logger.h>
-
 #include <mir/synchronised.h>
 #include <mir/logging/dumb_console_logger.h>
-#include "../format_va.h"
-#include <mir/logging/logger.h>
-#include <boost/throw_exception.hpp>
-#include "../format_va.h"
-#include <mir/logging/logger.h>
-
 #include <mir/logging/tag.h>
-#include <mir/synchronised.h>
-#include <mir/logging/dumb_console_logger.h>
 #include <mir/fatal.h>
+
+#include <mir/detail/format_va.h>
+
+#include <boost/throw_exception.hpp>
 
 #include <iostream>
 #include <chrono>

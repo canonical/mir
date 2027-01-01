@@ -14,14 +14,16 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 
-#include "format_va.h"
 #include <mir/log.h>
 #include <mir/logging/logger.h>
+
+#include <mir/detail/format_va.h>
+
+#include <boost/exception/diagnostic_information.hpp>
+
 #include <chrono>
 #include <exception>
 #include <format>
-
-#include <boost/exception/diagnostic_information.hpp>
 
 namespace mir {
 

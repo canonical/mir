@@ -14,8 +14,8 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 
-#ifndef MIR_CORE_FORMAT_VA_H_
-#define MIR_CORE_FORMAT_VA_H_
+#ifndef MIR_DETAIL_FORMAT_VA_H_
+#define MIR_DETAIL_FORMAT_VA_H_
 
 #include <cstdarg>
 #include <cstddef>
@@ -50,4 +50,4 @@ auto format_va(char const* fmt, va_list va) -> std::string
 }
 } // namespace mir::detail
 
-#endif // MIR_CORE_FORMAT_VA_H_
+#endif // MIR_DETAIL_FORMAT_VA_H_
