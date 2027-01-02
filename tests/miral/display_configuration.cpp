@@ -17,7 +17,15 @@
 #include <miral/display_configuration.h>
 #include <miral/test_server.h>
 
+#include <mir/main_loop.h>
+#include <mir/server.h>
+#include <mir/test/signal.h>
+#include <mir_test_framework/temporary_environment_value.h>
+
+#include <filesystem>
 #include <fstream>
+#include <stdexcept>
+#include <stdlib.h>
 #include <gtest/gtest.h>
 #include <gmock/gmock.h>
 
@@ -136,4 +144,84 @@ TEST_F(TestCustomLayoutKeysDisplayConfiguration, unseen_keys_are_set_to_nullopt)
     EXPECT_THAT(configuration->layout_userdata("custom_int").has_value(), Eq(false));
     EXPECT_THAT(configuration->layout_userdata("custom_sequence").has_value(), Eq(false));
     EXPECT_THAT(configuration->layout_userdata("custom_map").has_value(), Eq(false));
+}
+
+namespace
+{
+using namespace std::chrono_literals;
+namespace fs = std::filesystem;
+namespace mtf = mir_test_framework;
+
+auto make_tmp_dir() -> fs::path
+{
+    auto name = (fs::temp_directory_path() / "test-display-configuration-XXXXXX").string();
+    if (!mkdtemp(name.data()))
+        throw std::runtime_error{"mkdtemp failed"};
+    return name;
+}
+
+struct TestReloadDisplayConfiguration : TestDisplayServer, Test
+{
+    fs::path const config_dir = make_tmp_dir();
+    mtf::TemporaryEnvironmentValue const xdg_config_home{"XDG_CONFIG_HOME", config_dir.c_str()};
+    mtf::TemporaryEnvironmentValue const xdg_config_dirs{"XDG_CONFIG_DIRS", config_dir.c_str()};
+
+    std::shared_ptr<DisplayConfiguration> configuration;
+    fs::path config_file;
+    mir::test::Signal reloaded;
+
+    void SetUp() override
+    {
+        invoke_runner([&](MirRunner const& runner)
+        {
+            config_file = config_dir / runner.display_config_file();
+            write_config(config_file, "old");
+
+            configuration = std::make_shared<DisplayConfiguration>(runner);
+            configuration->layout_userdata_builder("version", [this](DisplayConfiguration::Node const& node)
+            {
+                auto const version = node.as_string();
+                if (version == "new")
+                    reloaded.raise();
+                return version;
+            });
+
+            add_server_init(*configuration);
+        });
+
+        start_server();
+    }
+
+    void TearDown() override
+    {
+        stop_server();
+        std::error_code ignored;
+        fs::remove_all(config_dir, ignored);
+    }
+
+    static void write_config(fs::path const& path, std::string const& version)
+    {
+        std::ofstream{path} <<
+            "layouts:\n"
+            "  default:\n"
+            "    cards:\n"
+            "    - VGA-1:\n"
+            "        state: enabled\n"
+            "    version: " << version << "\n";
+    }
+};
+}
+
+TEST_F(TestReloadDisplayConfiguration, reloads_when_event_for_another_file_is_read_first)
+{
+    // Writing a temporary file and renaming it is how many programs save a file. Doing so on the
+    // main loop means that the events for both files are pending when the handler reads them.
+    server().the_main_loop()->spawn([this]
+    {
+        auto const temporary_file = config_file.string() + "~";
+        write_config(temporary_file, "new");
+        fs::rename(temporary_file, config_file);
+    });
+
+    EXPECT_TRUE(reloaded.wait_for(10s));
 }

@@ -831,6 +831,8 @@ void miral::ReloadingYamlFileDisplayConfig::auto_reload()
                 {
                     // This is safe because buffer is aligned and event.len includes padding for alignment
                     auto& event = reinterpret_cast<inotify_event&>(*raw_buffer);
+                    raw_buffer += sizeof_inotify_event+event.len;
+
                     if (event.mask & (IN_CLOSE_WRITE | IN_MOVED_TO))
                     try
                     {
@@ -854,7 +856,8 @@ void miral::ReloadingYamlFileDisplayConfig::auto_reload()
                         }
                         else
                         {
-                            return;
+                            // Not for us, but there may be more events in the buffer
+                            continue;
                         }
 
                         if (auto const dcc = the_display_configuration_controller())
@@ -868,8 +871,6 @@ void miral::ReloadingYamlFileDisplayConfig::auto_reload()
                     {
                         mir::log_warning("Failed to reload display configuration: %s", except.what());
                     }
-
-                    raw_buffer += sizeof_inotify_event+event.len;
                 }
             });
         }
