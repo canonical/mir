@@ -31,7 +31,7 @@
 #include <EGL/egl.h>
 
 #include <functional>
-#include <unordered_map>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <mir/geometry/displacement.h>
@@ -136,6 +136,8 @@ protected:
     class Output;
     void on_display_config_changed();
     void delete_outputs_to_be_deleted();
+    /// Apply the output scales chosen by the display configuration policy
+    void apply_output_config(DisplayConfiguration const& conf);
 
     wl_compositor* compositor = nullptr;
     xdg_wm_base* shell = nullptr;
@@ -168,14 +170,16 @@ protected:
     bool fake_pointer_frame = false;
     geometry::DisplacementF pointer_displacement; // Position of current output
     geometry::Displacement touch_displacement;   // Position of current output
-    int32_t pointer_scale{1};
+    float pointer_scale{1};  // Host surface coordinates to Mir logical coordinates
+    float touch_scale{1};
 
     std::unique_ptr<wl_registry, decltype(&wl_registry_destroy)> registry;
 
     std::mutex mutable outputs_mutex;
     // Outputs that will be dropped during the next Display::configure(). It is unsafe to actually drop them until then.
     std::vector<std::unique_ptr<Output>> outputs_to_be_deleted;
-    std::unordered_map<uint32_t, std::unique_ptr<Output>> bound_outputs;
+    // Ordered by registry name, so a new output never takes an existing output's id
+    std::map<uint32_t, std::unique_ptr<Output>> bound_outputs;
     std::mutex mutable config_change_handlers_mutex;
     std::vector<DisplayConfigurationChangeHandler> config_change_handlers;
 };

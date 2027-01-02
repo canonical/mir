@@ -120,8 +120,9 @@ auto mgw::Display::configuration() const -> std::unique_ptr<DisplayConfiguration
     return DisplayClient::display_configuration();
 }
 
-void mgw::Display::configure(DisplayConfiguration const& /*conf*/)
+void mgw::Display::configure(DisplayConfiguration const& conf)
 {
+    apply_output_config(conf);
     delete_outputs_to_be_deleted();
 }
 
@@ -423,8 +424,8 @@ void mir::graphics::wayland::Display::touch_down(
         touch_time = std::chrono::milliseconds{time};
         contact->action = mir_touch_action_down;
         contact->position = geom::PointF{
-            wl_fixed_to_double(x) + touch_displacement.dx.as_int(),
-            wl_fixed_to_double(y) + touch_displacement.dy.as_int()};
+            touch_scale * wl_fixed_to_double(x) + touch_displacement.dx.as_int(),
+            touch_scale * wl_fixed_to_double(y) + touch_displacement.dy.as_int()};
     }
 }
 
@@ -453,8 +454,8 @@ void mir::graphics::wayland::Display::touch_motion(wl_touch* touch, uint32_t tim
         touch_time = std::chrono::milliseconds{time};
         contact->action = mir_touch_action_change;
         contact->position = geom::PointF{
-            wl_fixed_to_double(x) + touch_displacement.dx.as_int(),
-            wl_fixed_to_double(y) + touch_displacement.dy.as_int()};
+            touch_scale * wl_fixed_to_double(x) + touch_displacement.dx.as_int(),
+            touch_scale * wl_fixed_to_double(y) + touch_displacement.dy.as_int()};
     }
 
     DisplayClient::touch_motion(touch, time, id, x, y);
